@@ -35,6 +35,10 @@ const items = [
   { title: "Escalação", url: "/escalacao" },
 ] as const;
 
+/** Links externos vêm do .env (VITE_*); sem valor, o item some do menu. */
+const WHATSAPP_URL = import.meta.env.VITE_WHATSAPP_URL ?? "";
+const INSTAGRAM_URL = import.meta.env.VITE_INSTAGRAM_URL ?? "";
+
 function WhatsAppIcon(props: React.SVGProps<SVGSVGElement>) {
   return (
     <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" {...props}>
@@ -287,16 +291,20 @@ export function AppTopbar() {
                     <User className="mr-2 h-4 w-4" aria-hidden="true" /> Meu cadastro
                   </Link>
                 </DropdownMenuItem>
-                <DropdownMenuItem asChild>
-                  <a href="#">
-                    <WhatsAppIcon className="mr-2 h-4 w-4" /> Contato
-                  </a>
-                </DropdownMenuItem>
-                <DropdownMenuItem asChild>
-                  <a href="#">
-                    <Instagram className="mr-2 h-4 w-4" aria-hidden="true" /> Instagram
-                  </a>
-                </DropdownMenuItem>
+                {WHATSAPP_URL && (
+                  <DropdownMenuItem asChild>
+                    <a href={WHATSAPP_URL} target="_blank" rel="noopener noreferrer">
+                      <WhatsAppIcon className="mr-2 h-4 w-4" /> Grupo do WhatsApp
+                    </a>
+                  </DropdownMenuItem>
+                )}
+                {INSTAGRAM_URL && (
+                  <DropdownMenuItem asChild>
+                    <a href={INSTAGRAM_URL} target="_blank" rel="noopener noreferrer">
+                      <Instagram className="mr-2 h-4 w-4" aria-hidden="true" /> Instagram
+                    </a>
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onClick={sair}>
                   <LogOut className="mr-2 h-4 w-4" aria-hidden="true" /> Sair

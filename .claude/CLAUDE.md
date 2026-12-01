@@ -4,7 +4,7 @@ Arquivo de memória entre sessões. Registra permissões concedidas, decisões
 tomadas, features entregues e erros já diagnosticados (com a solução), para
 não repetir investigação.
 
-Última atualização: 2026-11-13
+Última atualização: 2026-12-01
 
 > **Manutenção obrigatória (instrução do usuário, 2026-08-07):** este arquivo
 > deve ser atualizado sempre que houver algo que caiba nas seções abaixo —
@@ -1274,6 +1274,20 @@ no scratchpad da sessão — regerar se mexer em `escalacao.py` de novo.
 **Cuidado ao medir:** não rodar `pytest` em paralelo (usa o solver e infla os
 tempos), e a aba do preview oculta faz `requestAnimationFrame` rodar a ~1 Hz
 (ver 4.5) — para custo de clique, medir o tempo dentro de `el.click()`.
+
+## 5.12 Goleiro isento de pagamento e links de contato (2026-12-01, branch `updates-breno`)
+
+- **Goleiro não paga** (pedido do usuário): quem confirma com posição
+  `goleiro` não vê rateio nem PIX em `ConfirmarPresenca.tsx` (mostra aviso de
+  isenção), e em `partidas.tsx` a coluna/lista de pagamento mostra "Isento" em
+  vez de Pago/Pendente (sem botão de baixa). Só frontend; o critério é a
+  **posição escolhida na presença**, não o perfil do jogador.
+- **Menu do usuário (`AppTopbar.tsx`):** "Contato" virou "Grupo do WhatsApp" e
+  os links vêm de `VITE_WHATSAPP_URL` / `VITE_INSTAGRAM_URL`. Sem valor, o
+  item some. **Precisam ser cadastradas no `.env` e no Vercel.** Instagram
+  ainda não existe: o usuário passa o link depois.
+- Branch `updates-breno` foi recriada a partir da `main` atual (a antiga
+  estava 14 commits atrás, toda contida na main).
 
 ## 6. Pendências e pontos em aberto
 

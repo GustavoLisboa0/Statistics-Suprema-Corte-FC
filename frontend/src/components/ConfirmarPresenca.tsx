@@ -82,7 +82,10 @@ export function ConfirmarPresenca({ match, player, current, open, onOpenChange }
     setCopiado(false);
   }, [open, current, principal]);
 
-  const valor = feePerPlayer(match);
+  // Goleiro é isento: só confirma presença, sem rateio nem PIX.
+  const goleiro = (intencao === "sim" ? posicao : null) === "goleiro";
+  const valor = goleiro ? null : feePerPlayer(match);
+  const salvoGoleiro = salvo?.position === "goleiro";
 
   // Gerado na hora: o QR do banco não carrega valor, e o valor muda por
   // partida. `useMemo` evita recalcular o CRC a cada digitação de outro campo.
@@ -168,7 +171,11 @@ export function ConfirmarPresenca({ match, player, current, open, onOpenChange }
               )}
             </div>
 
-            {PIX_CHAVE ? (
+            {salvoGoleiro ? (
+              <p className="text-sm text-muted-foreground">
+                Goleiro é isento de pagamento. Não precisa pagar nada, só confirmar a presença.
+              </p>
+            ) : PIX_CHAVE ? (
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <Label>Pagamento via PIX</Label>
@@ -274,6 +281,12 @@ export function ConfirmarPresenca({ match, player, current, open, onOpenChange }
                     Só as posições do seu perfil. Goleiro não ocupa vaga de linha.
                   </p>
                 </div>
+
+                {goleiro && (
+                  <div className="rounded-xl border bg-raised p-3.5 text-sm text-muted-foreground">
+                    Goleiro é isento de pagamento.
+                  </div>
+                )}
 
                 {valor !== null && (
                   <div className="flex items-center justify-between rounded-xl border bg-raised p-3.5 text-sm">

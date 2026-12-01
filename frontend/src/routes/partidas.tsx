@@ -972,7 +972,7 @@ function MatchesPage() {
                             pago ? "text-primary" : "text-muted-foreground",
                           )}
                         >
-                          {pago ? "Pago" : "Pendente"}
+                          {pr.position === "goleiro" ? "Isento" : pago ? "Pago" : "Pendente"}
                         </span>
                       </li>
                     );
@@ -1474,7 +1474,11 @@ function MatchesPage() {
 
                                 <td className="px-1.5 py-1.5 text-center">
                                   {pr && pr.status !== "ausente" ? (
-                                    podeEditar ? (
+                                    pr.position === "goleiro" ? (
+                                      <span className="text-xs font-semibold text-muted-foreground">
+                                        Isento
+                                      </span>
+                                    ) : podeEditar ? (
                                       <Button
                                         size="sm"
                                         variant="outline"
