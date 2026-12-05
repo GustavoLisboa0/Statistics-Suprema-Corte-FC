@@ -34,12 +34,15 @@ if not exist "venv\Scripts\python.exe" (
 venv\Scripts\python.exe -m pip install -q -r requirements.txt
 if errorlevel 1 goto erro
 
-echo [2/4] Criando o banco de exemplo...
-if not exist "local.db" (
-  venv\Scripts\python.exe seed_local.py
+echo [2/4] Preparando o banco de exemplo com o elenco do time...
+rem Carrega o elenco uma unica vez (marcador elenco-v1). Depois disso mantem os seus dados.
+rem Para recarregar o elenco original, apague backend\local.db e backend\local.db.elenco-v1
+if not exist "local.db.elenco-v1" (
+  venv\Scripts\python.exe seed_elenco.py
   if errorlevel 1 goto erro
+  echo ok> local.db.elenco-v1
 ) else (
-  echo       Banco local ja existe, mantendo os dados. Para zerar, apague backend\local.db
+  echo       Banco local ja existe, mantendo os dados.
 )
 cd ..
 

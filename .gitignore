@@ -13,3 +13,4 @@ __pycache__/
 
 backend/local.db
 backend/local.db-journal
+backend/local.db.elenco-v1
