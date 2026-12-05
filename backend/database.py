@@ -6,7 +6,7 @@ load_dotenv()
 
 # LOCAL_DB=1 usa um banco SQLite no próprio computador (veja local_db.py),
 # sem precisar de conta no Supabase.
-LOCAL_DB = os.getenv("LOCAL_DB") == "1"
+LOCAL_DB = os.getenv("LOCAL_DB", "").strip() == "1"
 
 if LOCAL_DB:
     from local_db import criar_cliente

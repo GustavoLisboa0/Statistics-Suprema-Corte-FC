@@ -52,9 +52,9 @@ if not exist "node_modules" (
 cd ..
 
 echo [4/4] Abrindo backend e site em janelas separadas...
-start "Backend (porta 8000) - nao feche" cmd /k "cd /d %~dp0backend && set LOCAL_DB=1 && venv\Scripts\python.exe -m uvicorn main:app --port 8000"
+start "Backend (porta 8000) - nao feche" cmd /k "cd /d %~dp0backend && set "LOCAL_DB=1" && venv\Scripts\python.exe -m uvicorn main:app --port 8000"
 rem Forca o site a falar com o backend LOCAL (ignora qualquer .env antigo na pasta frontend).
-start "Site (porta 3000) - nao feche" cmd /k "cd /d %~dp0frontend && set VITE_API_BASE_URL=http://127.0.0.1:8000 && npm run dev -- --port 3000"
+start "Site (porta 3000) - nao feche" cmd /k "cd /d %~dp0frontend && set "VITE_API_BASE_URL=http://127.0.0.1:8000" && npm run dev -- --port 3000"
 
 echo.
 echo Aguardando o backend responder...
