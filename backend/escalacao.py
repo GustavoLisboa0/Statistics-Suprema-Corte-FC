@@ -98,6 +98,33 @@ POSICAO_PARA_FUNCAO: dict[str, str] = {
     "centro_avante": "ATA",
 }
 
+# Lado das posições que têm lado: "E" = esquerda do campo, "D" = direita
+# (olhando do gol do time para o ataque, como o campinho é desenhado).
+POSICAO_LADO: dict[str, str] = {
+    "lateral_esquerdo": "E",
+    "lateral_direito": "D",
+    "meia_esquerda": "E",
+    "meia_direita": "D",
+    "ponta_esquerda": "E",
+    "ponta_direita": "D",
+}
+# Quanto custa pôr no lado errado quem só joga de um lado (ex.: só lateral direito).
+# Maior que trocar de lugar (1) somado a ocupar vaga alheia (5), para o lado vencer a estabilidade.
+CUSTO_LADO = 8.0
+
+
+def lado_do_lugar(lugar: str, slots: tuple[str, ...]) -> Optional[str]:
+    """"E"/"D" se o lugar é o da ponta esquerda/direita da sua função; None no meio."""
+    mesma = [s for s in slots if s[:3] == lugar[:3]]
+    if len(mesma) < 2:
+        return None
+    if lugar == mesma[0]:
+        return "E"
+    if lugar == mesma[-1]:
+        return "D"
+    return None
+
+
 TENTATIVAS = 6  # quantas escalações candidatas gerar para escolher a mais equilibrada
 DURACAO_PADRAO = 90
 SUBSTITUICOES_PADRAO = 5
@@ -388,6 +415,17 @@ class _Jogador:
             self.comeca = "titular"
         niveis = niveis_por_funcao(dados.get("posicoes", []), perfil.get("prioridades"))
         self.nivel: dict[str, int] = {f: niveis.get(f, NIVEL_PADRAO[1]) for f in self.funcoes}
+        # Lado em cada função, só quando TODAS as posições dele nela têm lado e é o mesmo
+        # (ex.: só lateral direito -> "D"). Posição sem lado (zagueiro, meia...) ou os
+        # dois lados deixam o jogador livre.
+        lados: dict[str, set] = {}
+        for pos in dados.get("posicoes", []) or []:
+            funcao_pos = POSICAO_PARA_FUNCAO.get(pos)
+            if funcao_pos:
+                lados.setdefault(funcao_pos, set()).add(POSICAO_LADO.get(pos))
+        self.lado: dict[str, Optional[str]] = {
+            f: (next(iter(v)) if len(v) == 1 else None) for f, v in lados.items()
+        }
         self.chave = tuple(sorted(self.funcoes))  # para o cache de encaixe
         # Qualidade por função (V2, só com tática): {"ZAG": 0.6, ...}
         qual = qual or {}
@@ -408,6 +446,12 @@ class _Jogador:
             * self.peso_pref
             / PESO_PREF_PADRAO
         )
+
+    def custo_lado(self, lugar: str, slots: tuple[str, ...]) -> float:
+        """Custo de jogar em `lugar` do lado oposto ao da posição dele."""
+        meu = self.lado.get(lugar[:3])
+        alvo = lado_do_lugar(lugar, slots)
+        return CUSTO_LADO if meu and alvo and meu != alvo else 0.0
 
     def disponivel(self, janela: tuple[int, int], duracao: int, indice: int) -> bool:
         inicio, fim = janela
@@ -508,9 +552,9 @@ def _atribuir_lugares(
                     base = 1
                 else:
                     base = 5
-                linha.append(base + j.custo_prioridade(funcao))
+                linha.append(base + j.custo_prioridade(funcao) + j.custo_lado(lugar, slots))
             else:  # entrando (ou 1ª janela)
-                base = j.custo_prioridade(funcao)
+                base = j.custo_prioridade(funcao) + j.custo_lado(lugar, slots)
                 if lugares_ocupados:
                     base += 0 if lugar in vagos else 5
                 linha.append(base)
@@ -562,7 +606,7 @@ def _escolher_titulares(
                 bonus = _OBRIGATORIO if j in obrigatorios else 0
                 desempate = rng.random() * 0.9 if rng else ordem * 0.001
                 linha_custo.append(
-                    bonus + j.custo_prioridade(funcao) + desempate - peso_q * j.q.get(funcao, 0.0)
+                    bonus + j.custo_prioridade(funcao) + j.custo_lado(lugar, slots) + desempate - peso_q * j.q.get(funcao, 0.0)
                 )
         custo.append(linha_custo)
     escolha = _hungaro(custo)
@@ -636,7 +680,10 @@ def _proxima_janela(
                 # Troca "pura": quem entra joga a função de quem sai.
                 puras = _contar_trocas_puras(saem, entram, anterior)
                 ruido = rng.uniform(-0.6, 0.6) if rng else 0.0
-                chave = (round(ganho / resolucao + ruido), puras, ganho)
+                # Não juntar em campo dois que só jogam do mesmo lado (dois "só direito"):
+                # um deles cairia no lado errado.
+                lado_ruim = _conflitos_de_lado(fica + list(entram))
+                chave = (-lado_ruim, round(ganho / resolucao + ruido), puras, ganho)
                 if melhor_chave is None or chave > melhor_chave:
                     melhor_chave, melhor_combo = chave, (saem, list(entram))
         return (melhor_chave, melhor_combo) if melhor_combo else None
@@ -676,6 +723,16 @@ def _proxima_janela(
     if lugares is None:  # não deveria acontecer: já testamos o encaixe
         raise EscalacaoInviavel("Não foi possível encaixar os jogadores nas posições.")
     return novo_campo, lugares
+
+
+def _conflitos_de_lado(campo: list[_Jogador]) -> int:
+    """Quantos jogadores sobram do mesmo lado numa função (só contam os de função única)."""
+    contagem: dict[tuple[str, str], int] = {}
+    for j in campo:
+        if len(j.funcoes) == 1 and j.lado.get(j.funcoes[0]):
+            chave = (j.funcoes[0], j.lado[j.funcoes[0]])
+            contagem[chave] = contagem.get(chave, 0) + 1
+    return sum(max(0, n - 1) for n in contagem.values())
 
 
 def _contar_trocas_puras(

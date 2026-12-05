@@ -430,3 +430,35 @@ def test_peso_alto_que_prefere_comecar_fora_comeca_fora():
     perfis["Caio"] = {"peso_pref": 5, "troca_pref": "comeca_fora"}
     r = gerar_automatico(js, "Diego", duracao=90, semente=1, perfis=perfis)
     assert "Caio" not in r["janelas"][0]["lugares"].values()
+
+
+# ---------------------------------------------------------------------------
+# Lado do campo: lateral direito na direita, esquerdo na esquerda (e não espelhado)
+# ---------------------------------------------------------------------------
+def _lado_certo(r):
+    """Em toda janela: quem só joga de um lado está no lugar daquele lado."""
+    esperado = {"Thiago": "LAT2", "Breno": "LAT1", "Dir": "LAT2", "Esq": "LAT1"}
+    for janela in r["janelas"]:
+        for lugar, jid in janela["lugares"].items():
+            if jid in esperado and lugar[:3] == "LAT":
+                assert lugar == esperado[jid], (jid, lugar, janela["inicio"])
+
+
+def test_lateral_direito_fica_na_direita_e_esquerdo_na_esquerda():
+    elenco = [(n, ["lateral_esquerdo"] if n == "Breno" else p) for n, p in ELENCO_TIME]
+    for semente in range(1, 25):
+        r = gerar_escalacao(jogadores(elenco), "Diego", duracao=90, semente=semente)
+        _lado_certo(r)
+
+
+def test_lado_vale_tambem_com_dois_laterais_reservas():
+    elenco = ELENCO_TIME + [("Dir", ["lateral_direito"]), ("Esq", ["lateral_esquerdo"])]
+    for semente in range(1, 15):
+        r = gerar_escalacao(jogadores(elenco), "Diego", duracao=90, semente=semente)
+        _lado_certo(r)
+
+
+def test_quem_joga_dos_dois_lados_fica_livre():
+    elenco = [(n, ["lateral_esquerdo", "lateral_direito"] if n == "Breno" else p) for n, p in ELENCO_TIME]
+    r = gerar_escalacao(jogadores(elenco), "Diego", duracao=90, semente=1)
+    assert r["minutos"]["Breno"] > 0  # não quebra: sem lado fixo, joga onde precisar
