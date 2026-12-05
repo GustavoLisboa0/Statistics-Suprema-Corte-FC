@@ -1,0 +1,76 @@
+@echo off
+chcp 65001 >nul
+title Suprema Corte FC - rodar no computador
+cd /d "%~dp0"
+
+echo.
+echo ===========================================================
+echo  Suprema Corte FC - modo de teste no seu computador
+echo  Usa um banco LOCAL de exemplo. NAO mexe no banco real.
+echo ===========================================================
+echo.
+
+where python >nul 2>nul
+if errorlevel 1 (
+  echo [ERRO] Python nao encontrado. Instale em https://www.python.org/downloads/
+  echo        e marque a opcao "Add python.exe to PATH". Depois rode este arquivo de novo.
+  pause
+  exit /b 1
+)
+where npm >nul 2>nul
+if errorlevel 1 (
+  echo [ERRO] Node.js nao encontrado. Instale a versao LTS em https://nodejs.org/
+  echo        Depois rode este arquivo de novo.
+  pause
+  exit /b 1
+)
+
+echo [1/4] Preparando o backend (so demora na primeira vez)...
+cd backend
+if not exist "venv\Scripts\python.exe" (
+  python -m venv venv
+  if errorlevel 1 goto erro
+)
+venv\Scripts\python.exe -m pip install -q -r requirements.txt
+if errorlevel 1 goto erro
+
+echo [2/4] Criando o banco de exemplo...
+if not exist "local.db" (
+  venv\Scripts\python.exe seed_local.py
+  if errorlevel 1 goto erro
+) else (
+  echo       Banco local ja existe, mantendo os dados. Para zerar, apague backend\local.db
+)
+cd ..
+
+echo [3/4] Preparando o site (so demora na primeira vez)...
+cd frontend
+if not exist "node_modules" (
+  call npm install
+  if errorlevel 1 goto erro
+)
+cd ..
+
+echo [4/4] Abrindo backend e site em janelas separadas...
+start "Backend (porta 8000) - nao feche" cmd /k "cd /d %~dp0backend && set LOCAL_DB=1 && venv\Scripts\python.exe -m uvicorn main:app --port 8000"
+start "Site (porta 3000) - nao feche" cmd /k "cd /d %~dp0frontend && npm run dev -- --port 3000"
+
+echo.
+echo Aguardando o site subir...
+timeout /t 12 /nobreak >nul
+start http://localhost:3000
+
+echo.
+echo ===========================================================
+echo  Pronto! O site abre em http://localhost:3000
+echo  Login de teste (admin):  admin@suprema.com  /  admin123
+echo  Para encerrar: feche as duas janelas pretas (Backend e Site).
+echo ===========================================================
+pause
+exit /b 0
+
+:erro
+echo.
+echo [ERRO] Algo falhou na etapa acima. Copie a mensagem de erro e me mande.
+pause
+exit /b 1
