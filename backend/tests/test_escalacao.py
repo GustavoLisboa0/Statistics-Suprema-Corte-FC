@@ -335,3 +335,98 @@ def test_preferencia_de_troca_nao_passa_por_cima_de_regra_obrigatoria():
     r = gerar_automatico(js, "Diego", duracao=90, semente=1, regras=regras)
     # "começa reserva" (obrigatório) vence: ele não está na 1ª janela.
     assert "Caio" not in r["janelas"][0]["lugares"].values()
+
+
+def test_preferencia_do_cadastro_do_jogador_e_ajuste_da_partida():
+    from escalacao import gerar_automatico
+
+    js = jogadores(ELENCO_TIME)
+    base = gerar_automatico(js, "Diego", duracao=90, semente=1)
+    ultima = [j["inicio"] for j in base["janelas"]][-1]
+    # A preferência vem do cadastro (perfis); sem ajuste na partida, ela vale.
+    perfis = {"Caio": {"troca_pref": "ultima", "peso_pref": 5}}
+    r = gerar_automatico(js, "Diego", duracao=90, semente=1, perfis=perfis)
+    assert _viradas(r, "Caio") == [ultima]
+    # "nenhuma" na partida cancela a do cadastro: volta ao resultado sem preferência.
+    sem = gerar_automatico(
+        js, "Diego", duracao=90, semente=1, perfis=perfis, regras={"Caio": {"troca_pref": "nenhuma"}}
+    )
+    assert _viradas(sem, "Caio") == _viradas(base, "Caio")
+    # A resposta nunca carrega o campo interno do solver depois da rota; aqui só confere que existe.
+    assert "_desvio_troca" in r
+
+
+def test_comeca_fora_como_preferencia():
+    from escalacao import gerar_automatico
+
+    js = jogadores(ELENCO_TIME)
+    r = gerar_automatico(
+        js, "Diego", duracao=90, semente=1, perfis={"Caio": {"troca_pref": "comeca_fora"}}
+    )
+    assert "Caio" not in r["janelas"][0]["lugares"].values()
+
+
+def test_peso_maior_vence_o_conflito_de_preferencia():
+    # Dois zagueiros querem a mesma troca (a última); só um consegue. Vence quem pesa mais.
+    from escalacao import gerar_automatico
+
+    js = jogadores(ELENCO_TIME)
+    base = gerar_automatico(js, "Diego", duracao=90, semente=1)
+    ultima = [j["inicio"] for j in base["janelas"]][-1]
+    for forte, fraco in (("Caio", "Wagner"), ("Wagner", "Caio")):
+        perfis = {
+            forte: {"troca_pref": "ultima", "peso_pref": 5},
+            fraco: {"troca_pref": "ultima", "peso_pref": 1},
+        }
+        r = gerar_automatico(js, "Diego", duracao=90, semente=1, perfis=perfis)
+        assert _viradas(r, forte) == [ultima], (forte, _viradas(r, forte))
+
+
+def test_trocar_posicoes_so_muda_a_janela_escolhida():
+    from escalacao import gerar_automatico, trocar_posicoes
+
+    js = jogadores(ELENCO_TIME)
+    r = gerar_automatico(js, "Diego", duracao=90, semente=1)
+    r["jogadores"] = {j["id"]: {"nome": j["nome"]} for j in js}
+    jan = r["janelas"][1]["lugares"]
+    a = next(j for l, j in jan.items() if l == "VOL1")
+    b = next(j for l, j in jan.items() if l == "MEI1")
+    novo = trocar_posicoes(r, 1, a, b)
+    assert novo["janelas"][1]["lugares"]["VOL1"] == b and novo["janelas"][1]["lugares"]["MEI1"] == a
+    # as outras janelas e os minutos não mudam; o original também não foi alterado
+    assert novo["janelas"][0] == r["janelas"][0] and novo["janelas"][2:] == r["janelas"][2:]
+    assert novo["minutos"] == r["minutos"] and r["janelas"][1]["lugares"]["VOL1"] == a
+    # quem trocou de função aparece nas mudanças de posição
+    assert {x["jogador_id"] for x in novo["ajustes_de_posicao"] if x["minuto"] == r["janelas"][1]["inicio"]} >= {a, b}
+    with pytest.raises(EscalacaoInviavel):
+        trocar_posicoes(r, 1, a, a)
+    with pytest.raises(EscalacaoInviavel):
+        trocar_posicoes(r, 1, a, "Diego")  # goleiro
+    with pytest.raises(EscalacaoInviavel):
+        trocar_posicoes(r, 99, a, b)
+
+
+def test_peso_maior_comeca_de_titular_sem_mexer_nos_minutos():
+    from escalacao import gerar_automatico
+
+    js = jogadores(ELENCO_TIME)
+    base = gerar_automatico(js, "Diego", duracao=90, semente=1)
+    zags = ["Caio", "Wagner", "Alex"]  # 3 zagueiros para 2 vagas: um começa no banco
+    for forte in zags:
+        perfis = {z: {"peso_pref": 5 if z == forte else 1} for z in zags}
+        r = gerar_automatico(js, "Diego", duracao=90, semente=1, perfis=perfis)
+        assert forte in r["janelas"][0]["lugares"].values(), forte
+        assert max(r["minutos"][z] for z in zags) - min(r["minutos"][z] for z in zags) <= (
+            max(base["minutos"][z] for z in zags) - min(base["minutos"][z] for z in zags)
+        )
+
+
+def test_peso_alto_que_prefere_comecar_fora_comeca_fora():
+    from escalacao import gerar_automatico
+
+    js = jogadores(ELENCO_TIME)
+    zags = ["Caio", "Wagner", "Alex"]
+    perfis = {z: {"peso_pref": 1} for z in zags}
+    perfis["Caio"] = {"peso_pref": 5, "troca_pref": "comeca_fora"}
+    r = gerar_automatico(js, "Diego", duracao=90, semente=1, perfis=perfis)
+    assert "Caio" not in r["janelas"][0]["lugares"].values()

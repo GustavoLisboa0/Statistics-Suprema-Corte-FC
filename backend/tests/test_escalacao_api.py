@@ -406,3 +406,34 @@ def test_gerar_aceita_preferencia_de_troca_por_jogador(api):
         headers=api["admin"],
     )
     assert ruim.status_code == 422
+
+
+def test_atributos_troca_pref_e_peso_salvar_e_validar(api):
+    c = api["c"]
+    jid = next(j["id"] for j in api["jogadores"] if j["posicoes"] != ["goleiro"])
+    url = f"/atributos/{jid}"
+    ok = c.put(url, json={"troca_pref": "antes_intervalo", "peso_pref": 5}, headers=api["admin"])
+    assert ok.status_code == 200, ok.text
+    item = next(a for a in c.get("/atributos", headers=api["admin"]).json() if a["jogador_id"] == jid)
+    assert item["troca_pref"] == "antes_intervalo" and item["peso_pref"] == 5
+    assert c.put(url, json={"peso_pref": 6}, headers=api["admin"]).status_code == 422
+    assert c.put(url, json={"troca_pref": "quando-quiser"}, headers=api["admin"]).status_code == 422
+    assert c.put(url, json={"peso_pref": 3}, headers=api["comum"]).status_code == 403
+
+
+def test_trocar_posicoes_pela_api(api):
+    c, pid = api["c"], api["partida"]
+    gerado = c.post(
+        f"/partidas/{pid}/escalacao/gerar", json={"goleiro_id": api["goleiro"]}, headers=api["admin"]
+    ).json()["resultado"]
+    assert "_desvio_troca" not in gerado  # campo interno não vaza
+    lugares = gerado["janelas"][0]["lugares"]
+    a, b = lugares["ZAG1"], lugares["ZAG2"]
+    corpo = {"resultado": gerado, "janela": 0, "jogador_a": a, "jogador_b": b}
+    url = f"/partidas/{pid}/escalacao/trocar-posicoes"
+    ok = c.post(url, json=corpo, headers=api["admin"])
+    assert ok.status_code == 200, ok.text
+    novo = ok.json()["resultado"]["janelas"][0]["lugares"]
+    assert novo["ZAG1"] == b and novo["ZAG2"] == a
+    assert c.post(url, json={**corpo, "jogador_b": api["goleiro"]}, headers=api["admin"]).status_code == 422
+    assert c.post(url, json=corpo, headers=api["comum"]).status_code == 403

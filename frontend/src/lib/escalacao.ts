@@ -163,9 +163,34 @@ export type RegraJogador = {
   nao_sai?: boolean;
   grupo_fixo?: boolean;
   funcao?: Funcao;
-  /** Preferência (não obrigação) de quando é substituído; não muda o tempo de ninguém. */
-  troca_pref?: "primeira" | "intervalo" | "ultima";
+  /**
+   * Preferência (não obrigação) de quando é substituído; não muda o tempo de
+   * ninguém. Vale só nesta partida e sobrepõe a do cadastro; "nenhuma" cancela.
+   */
+  troca_pref?: TrocaPref | "nenhuma";
 };
+
+export type TrocaPref =
+  "comeca_fora" | "primeira" | "antes_intervalo" | "intervalo" | "depois_intervalo" | "ultima";
+
+export const TROCA_PREFERENCIAS: { valor: TrocaPref; nome: string }[] = [
+  { valor: "comeca_fora", nome: "Começar no banco" },
+  { valor: "primeira", nome: "Na primeira troca" },
+  { valor: "antes_intervalo", nome: "Uma troca antes do intervalo" },
+  { valor: "intervalo", nome: "No intervalo" },
+  { valor: "depois_intervalo", nome: "Uma troca depois do intervalo" },
+  { valor: "ultima", nome: "Na última troca" },
+];
+
+/** Peso (1–5) da vontade do jogador: 5 = quem organiza o time, 1 = convidado. */
+export const PESO_PADRAO = 3;
+export const PESOS_PREF = [
+  { valor: 1, nome: "Convidado" },
+  { valor: 2, nome: "Pouco" },
+  { valor: 3, nome: "Normal" },
+  { valor: 4, nome: "Muito" },
+  { valor: 5, nome: "Organiza o time" },
+] as const;
 
 export type Restricao = {
   jogador_id: string;
@@ -521,6 +546,9 @@ export type AtributosJogador = {
   caracteristicas: string[];
   /** Prioridade 1–5 por posição (chave = posição do cadastro). Vazio = padrão pela ordem. */
   prioridades: Record<string, number>;
+  /** Quando prefere ser substituído e o peso (1–5) dessa vontade. */
+  troca_pref: TrocaPref | null;
+  peso_pref: number | null;
 } & Record<AtributoId, number | null>;
 
 /** Nível padrão de cada posição quando o admin ainda não definiu: principal 5, segunda 3, demais 2. */
@@ -573,8 +601,25 @@ export const salvarAtributos = (
     nota?: string | null;
     caracteristicas?: string[];
     prioridades?: Record<string, number>;
+    troca_pref?: TrocaPref | null;
+    peso_pref?: number | null;
   },
 ) => api.put(`/atributos/${jogadorId}`, corpo);
+
+/** Prévia (não grava): dois jogadores em campo numa janela trocam de lugar entre si. */
+export const trocarPosicoes = (
+  partidaId: string,
+  resultado: ResultadoEscalacao,
+  janela: number,
+  jogadorA: string,
+  jogadorB: string,
+) =>
+  api.post<{ resultado: ResultadoEscalacao }>(`/partidas/${partidaId}/escalacao/trocar-posicoes`, {
+    resultado,
+    janela,
+    jogador_a: jogadorA,
+    jogador_b: jogadorB,
+  });
 export const fetchNota = (partidaId: string) =>
   api.get<{ texto: string }>(`/partidas/${partidaId}/escalacao/nota`);
 export const salvarNota = (partidaId: string, texto: string) =>

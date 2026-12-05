@@ -30,6 +30,12 @@ class AtributosPayload(BaseModel):
     # Prioridade (1–5) de cada posição do jogador: 5 = sempre que possível ali,
     # 1 = só se precisar. Chave = posição do cadastro (ex.: "zagueiro").
     prioridades: dict[str, int] = {}
+    # Quando o jogador prefere ser substituído e o peso (1–5) dessa vontade: quem
+    # organiza o time pesa 5, convidado pesa 1. Só preferência, nunca obrigação.
+    troca_pref: Optional[
+        Literal["comeca_fora", "primeira", "antes_intervalo", "intervalo", "depois_intervalo", "ultima"]
+    ] = None
+    peso_pref: Optional[int] = Field(default=None, ge=1, le=5)
 
 
 class AdversarioPayload(BaseModel):
@@ -123,6 +129,8 @@ def listar_atributos(usuario: dict = Depends(exige_editor)):
                 "nota": a.get("nota"),
                 "caracteristicas": a.get("caracteristicas") or [],
                 "prioridades": a.get("prioridades") or {},
+                "troca_pref": a.get("troca_pref"),
+                "peso_pref": a.get("peso_pref"),
             }
         )
     return saida
@@ -144,7 +152,10 @@ def salvar_atributos(
         if not 1 <= nivel <= NIVEL_MAX:
             raise HTTPException(status_code=422, detail=f"A prioridade vai de 1 a {NIVEL_MAX}")
     dados = {
-        k: getattr(corpo, k) for k in [*tatica.ATRIBUTOS, "nota", "caracteristicas", "prioridades"]
+        k: getattr(corpo, k)
+        for k in [
+            *tatica.ATRIBUTOS, "nota", "caracteristicas", "prioridades", "troca_pref", "peso_pref",
+        ]
     }
     tabela = supabase.table("atributos_jogador")
     if tabela.select("*").eq("jogador_id", jid).execute().data:

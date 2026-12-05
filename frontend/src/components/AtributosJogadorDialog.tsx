@@ -7,6 +7,10 @@ import {
   ATRIBUTOS,
   NIVEIS_PRIORIDADE,
   NIVEL_PADRAO,
+  PESOS_PREF,
+  PESO_PADRAO,
+  TROCA_PREFERENCIAS,
+  type TrocaPref,
   fetchAtributos,
   fetchCatalogo,
   salvarAtributos,
@@ -18,6 +22,13 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   Dialog,
   DialogContent,
@@ -58,6 +69,8 @@ export function AtributosJogadorDialog({ player, open, onOpenChange }: Props) {
   const [carac, setCarac] = useState<string[]>([]);
   const [nota, setNota] = useState("");
   const [prioridades, setPrioridades] = useState<Record<string, number>>({});
+  const [trocaPref, setTrocaPref] = useState<TrocaPref | "nenhuma">("nenhuma");
+  const [peso, setPeso] = useState<number>(PESO_PADRAO);
 
   // Posições que o escalador usa (goleiro é fixo e não entra na rotação).
   const posicoesDeLinha = (player?.positions ?? []).filter((p) => p !== "goleiro");
@@ -71,6 +84,8 @@ export function AtributosJogadorDialog({ player, open, onOpenChange }: Props) {
     );
     setCarac(atual?.caracteristicas ?? []);
     setNota(atual?.nota ?? "");
+    setTrocaPref(atual?.troca_pref ?? "nenhuma");
+    setPeso(atual?.peso_pref ?? PESO_PADRAO);
     // Mostra o que o sistema usa de verdade: o salvo, ou o padrão pela ordem das posições.
     setPrioridades(
       Object.fromEntries(
@@ -90,6 +105,8 @@ export function AtributosJogadorDialog({ player, open, onOpenChange }: Props) {
         ) as Record<AtributoId, number | null>),
         caracteristicas: carac,
         prioridades: Object.fromEntries(posicoesDeLinha.map((p) => [p, prioridades[p]])),
+        troca_pref: trocaPref === "nenhuma" ? null : trocaPref,
+        peso_pref: peso,
         nota: nota.trim() || null,
       }),
     onSuccess: () => {
@@ -184,6 +201,67 @@ export function AtributosJogadorDialog({ player, open, onOpenChange }: Props) {
                 </div>
               </div>
             )}
+
+            <div className="space-y-3">
+              <div className="space-y-1">
+                <Label htmlFor="troca-pref">Quando prefere ser substituído</Label>
+                <p className="text-xs text-muted-foreground">
+                  É só uma preferência: o escalador tenta respeitar, sem mudar o tempo de jogo de
+                  ninguém. Dá para ajustar numa partida específica, na própria escalação.
+                </p>
+                <Select
+                  value={trocaPref}
+                  onValueChange={(v) => setTrocaPref(v as TrocaPref | "nenhuma")}
+                >
+                  <SelectTrigger id="troca-pref" className="h-11 sm:max-w-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="nenhuma">Sem preferência</SelectItem>
+                    {TROCA_PREFERENCIAS.map((t) => (
+                      <SelectItem key={t.valor} value={t.valor}>
+                        {t.nome}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label>Peso da vontade dele</Label>
+                <p className="text-xs text-muted-foreground">
+                  De 1 a 5. Quando as vontades se chocam, quem pesa mais é atendido primeiro — e
+                  quem pesa mais também tende a começar de titular, a não ser que prefira começar no
+                  banco. Ex.: quem organiza o time = 5, convidado = 1.
+                </p>
+                <div
+                  role="radiogroup"
+                  aria-label="Peso da vontade"
+                  className="flex flex-wrap gap-1"
+                >
+                  {PESOS_PREF.map((p) => {
+                    const ativo = peso === p.valor;
+                    return (
+                      <button
+                        key={p.valor}
+                        type="button"
+                        role="radio"
+                        aria-checked={ativo}
+                        title={p.nome}
+                        onClick={() => setPeso(p.valor)}
+                        className={cn(
+                          "num size-11 rounded-lg border text-base transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                          ativo
+                            ? "border-accent bg-accent font-bold text-accent-foreground"
+                            : "bg-card text-muted-foreground hover:bg-raised",
+                        )}
+                      >
+                        {p.valor}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
 
             <div className="space-y-2">
               <Label>Características</Label>

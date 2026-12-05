@@ -110,7 +110,18 @@ NIVEL_MAX = 5
 NIVEL_PADRAO = (5, 3, 2)
 PESO_NIVEL = 3.0  # custo de cada nível abaixo de 5 (precisa vencer a "estabilidade" de quem já está em campo)
 
-PREFERENCIAS_DE_TROCA = ("primeira", "intervalo", "ultima")
+# Quando o jogador prefere ser substituído (preferência, nunca obrigação).
+# "comeca_fora" = prefere começar no banco; as demais apontam a troca (entrada ou saída)
+# que ele prefere. "nenhuma" (só como ajuste de uma partida) cancela a do cadastro.
+PREFERENCIAS_DE_TROCA = (
+    "comeca_fora",
+    "primeira",
+    "antes_intervalo",
+    "intervalo",
+    "depois_intervalo",
+    "ultima",
+)
+PESO_PREF_PADRAO = 3  # importância (1–5) da vontade do jogador quando há conflito
 
 _PROIBIDO = 1_000_000  # custo de um encaixe impossível no húngaro
 _OBRIGATORIO = -1_000  # custo (bônus) de quem tem que estar em campo
@@ -364,9 +375,11 @@ class _Jogador:
         # Preferência (não obrigação) de QUANDO ele é substituído: na "primeira"
         # troca, no "intervalo" ou na "ultima" troca. Só vale se o tempo dele
         # (e de todos) continuar igual — veja `_ajustar_momento_das_trocas`.
-        self.troca_pref: Optional[str] = (
-            regra.get("troca_pref") if regra.get("troca_pref") in PREFERENCIAS_DE_TROCA else None
-        )
+        # O ajuste da partida (regra) vale mais que o do cadastro do jogador (perfil).
+        pref = regra["troca_pref"] if "troca_pref" in regra else perfil.get("troca_pref")
+        self.troca_pref: Optional[str] = pref if pref in PREFERENCIAS_DE_TROCA else None
+        peso = perfil.get("peso_pref")
+        self.peso_pref: int = peso if isinstance(peso, int) and 1 <= peso <= 5 else PESO_PREF_PADRAO
         self.grupo_fixo: bool = bool(regra.get("grupo_fixo"))
         self.nao_sai: bool = bool(regra.get("nao_sai")) or self.grupo_fixo
         # Quem está no grupo fixo começa em campo, a menos que o usuário
@@ -388,7 +401,13 @@ class _Jogador:
 
     def custo_prioridade(self, funcao: str) -> float:
         """0 na função preferida (nível 5); sobe quanto menor a prioridade dele ali."""
-        return PESO_NIVEL * (NIVEL_MAX - self.nivel.get(funcao, NIVEL_PADRAO[1]))
+        # Quanto mais peso a pessoa tem (1–5), mais a preferência dela de posição conta.
+        return (
+            PESO_NIVEL
+            * (NIVEL_MAX - self.nivel.get(funcao, NIVEL_PADRAO[1]))
+            * self.peso_pref
+            / PESO_PREF_PADRAO
+        )
 
     def disponivel(self, janela: tuple[int, int], duracao: int, indice: int) -> bool:
         inicio, fim = janela
@@ -797,7 +816,7 @@ def _nota(
             continue
         iguais.append(minutos)
     diferenca = (max(iguais) - min(iguais)) if iguais else 0
-    desvio = _desvio_do_resultado(resultado, regras_finais)
+    desvio = resultado.get("_desvio_troca", 0)
     if qualidade:
         janela = resultado["duracao"] / max(len(resultado["janelas"]), 1)
         total = 0.0
@@ -996,6 +1015,8 @@ def _gerar_uma(
         "ajustes_de_posicao": ajustes,
         "minutos": minutos,
         "reservas_goleiro": [j.id for j in reservas_goleiro],
+        # Uso interno (escolher entre tentativas); a rota remove antes de responder.
+        "_desvio_troca": _desvio_das_preferencias(historico, linha, duracao),
     }
 
 
@@ -1251,37 +1272,58 @@ def _melhorar(
 
 
 def _momento_alvo(pref: str, inicios: list[int], duracao: int) -> int:
-    """Início (em minutos) da troca que o jogador prefere: 1ª, do intervalo ou a última."""
-    if len(inicios) < 2:
+    """Início (em minutos) da troca que o jogador prefere."""
+    trocas = inicios[1:]  # início de cada janela depois da primeira = momentos de troca
+    if not trocas:
         return 0
-    trocas = inicios[1:]  # início de cada janela depois da primeira
+    meio = min(range(len(trocas)), key=lambda i: abs(trocas[i] - duracao / 2))
     if pref == "primeira":
         return trocas[0]
     if pref == "ultima":
         return trocas[-1]
-    return min(trocas, key=lambda m: abs(m - duracao / 2))  # intervalo
+    if pref == "antes_intervalo":
+        return trocas[max(meio - 1, 0)]
+    if pref == "depois_intervalo":
+        return trocas[min(meio + 1, len(trocas) - 1)]
+    return trocas[meio]  # intervalo
 
 
 def _desvio_de_um(pref: str, presente: list[bool], inicios: list[int], duracao: int) -> int:
-    """Soma, em minutos, da distância entre cada entrada/saída dele e o momento preferido."""
+    """Quão longe (em minutos) o jogador está do que prefere; 0 = como queria."""
+    if len(inicios) < 2:
+        return 0
+    if pref == "comeca_fora":
+        return (inicios[1] - inicios[0]) if presente[0] else 0
     alvo = _momento_alvo(pref, inicios, duracao)
     return sum(
         abs(inicios[i] - alvo) for i in range(1, len(presente)) if presente[i] != presente[i - 1]
     )
 
 
-def _desvio_do_resultado(resultado: dict, regras_finais: dict) -> int:
-    """Quão longe do preferido ficaram as trocas de todos que escolheram um momento."""
-    janelas = resultado["janelas"]
-    inicios = [j["inicio"] for j in janelas]
+def _desvio_do_jogador(j: _Jogador, presente: list[bool], inicios: list[int], duracao: int) -> int:
+    """
+    Quanto o plano está longe do que este jogador "pede":
+    - a troca que prefere (se escolheu), vezes o peso dele (1–5);
+    - e, quanto maior o peso, mais ele deveria começar de titular — a menos que
+      ele mesmo prefira começar fora. Peso médio (3) não puxa nem empurra ninguém.
+    """
     total = 0
-    for jid, regra in regras_finais.items():
-        pref = regra.get("troca_pref")
-        if pref not in PREFERENCIAS_DE_TROCA:
-            continue
-        presente = [jid in j["lugares"].values() for j in janelas]
-        total += _desvio_de_um(pref, presente, inicios, resultado["duracao"])
+    if j.troca_pref:
+        total += j.peso_pref * _desvio_de_um(j.troca_pref, presente, inicios, duracao)
+    if len(inicios) >= 2 and not presente[0] and j.troca_pref != "comeca_fora":
+        total += (j.peso_pref - 1) * (inicios[1] - inicios[0])
     return total
+
+
+def _desvio_das_preferencias(historico: list[dict], linha: list[_Jogador], duracao: int) -> int:
+    """Soma, de todos, do desvio ao que cada um prefere (ponderado pelo peso)."""
+    inicios = [j["inicio"] for j in historico]
+    return sum(
+        _desvio_do_jogador(
+            j, [j.id in jan["lugares"].values() for jan in historico], inicios, duracao
+        )
+        for j in linha
+    )
 
 
 def _ajustar_momento_das_trocas(
@@ -1300,10 +1342,15 @@ def _ajustar_momento_das_trocas(
     obrigatória: só troca de lugar, no tempo, dois jogadores que jogam EXATAMENTE
     o mesmo número de minutos (a "escala" de entradas e saídas de um passa para
     o outro), e só se o plano continuar valendo todas as regras e a tática/
-    composição não piorar. Assim ninguém ganha nem perde minuto.
+    composição não piorar. Assim ninguém ganha nem perde minuto. Também decide,
+    entre quem joga o mesmo tempo, quem começa: o de maior peso, salvo se ele
+    preferir começar fora.
     """
-    quer = [j for j in linha if j.troca_pref]
-    if not quer or len(janelas) < 2:
+    # Há o que ajustar se alguém escolheu uma troca ou se os pesos diferem (quem
+    # pesa mais começa de titular).
+    if len(janelas) < 2 or not (
+        any(j.troca_pref for j in linha) or len({j.peso_pref for j in linha}) > 1
+    ):
         return campos
     por_id = {j.id: j for j in linha}
     plano = [{j.id for j in c} for c in campos]
@@ -1312,7 +1359,7 @@ def _ajustar_momento_das_trocas(
 
     def desvio(p: list[set[str]]) -> int:
         return sum(
-            _desvio_de_um(j.troca_pref, [j.id in s for s in p], inicios, duracao) for j in quer
+            _desvio_do_jogador(j, [j.id in s for s in p], inicios, duracao) for j in linha
         )
 
     def extra(p: list[set[str]]) -> float:
@@ -1340,8 +1387,6 @@ def _ajustar_momento_das_trocas(
         melhor: Optional[tuple[int, list[set[str]]]] = None
         for a, b in combinations(sorted(por_id), 2):
             if minutos[a] != minutos[b]:
-                continue
-            if not (por_id[a].troca_pref or por_id[b].troca_pref):
                 continue
             novo = []
             mudou = False
@@ -1417,6 +1462,55 @@ def _registrar_trocas(
                     "para": lugar[:3],
                 }
             )
+
+
+def trocar_posicoes(resultado: dict, indice_janela: int, jogador_a: str, jogador_b: str) -> dict:
+    """
+    Ajuste manual do administrador: dois jogadores EM CAMPO numa janela trocam de
+    lugar entre si. Só muda aquela janela — quem entra e quem sai, e os minutos,
+    ficam exatamente como estão; só as listas de substituições e "mudanças de
+    posição" são refeitas. Devolve uma cópia do resultado.
+    """
+    from copy import deepcopy
+    from types import SimpleNamespace
+
+    novo = deepcopy(resultado)
+    janelas = novo["janelas"]
+    if not 0 <= indice_janela < len(janelas):
+        raise EscalacaoInviavel("Momento do jogo inválido.")
+    if jogador_a == jogador_b:
+        raise EscalacaoInviavel("Escolha dois jogadores diferentes.")
+    lugares = janelas[indice_janela]["lugares"]  # lugar -> jogador
+    onde = {jid: lugar for lugar, jid in lugares.items()}
+    for jid in (jogador_a, jogador_b):
+        if jid not in onde:
+            raise EscalacaoInviavel("Os dois jogadores precisam estar em campo neste momento.")
+        if onde[jid] == "GOL":
+            raise EscalacaoInviavel("O goleiro não troca de posição.")
+    lugares[onde[jogador_a]], lugares[onde[jogador_b]] = jogador_b, jogador_a
+
+    jogadores = novo.get("jogadores", {})
+    por_id = {
+        jid: SimpleNamespace(nome=(jogadores.get(jid) or {}).get("nome") or jid)
+        for jan in janelas
+        for jid in jan["lugares"].values()
+    }
+    trocas: list[dict] = []
+    ajustes: list[dict] = []
+    anterior: dict[str, str] = {}
+    for jan in janelas:
+        atual = {jid: lugar for lugar, jid in jan["lugares"].items() if lugar != "GOL"}
+        if anterior:
+            _registrar_trocas(jan["inicio"], anterior, atual, por_id, trocas, ajustes)  # type: ignore[arg-type]
+        anterior = atual
+    novo["trocas"], novo["ajustes_de_posicao"] = trocas, ajustes
+    if indice_janela == 0:  # os titulares mostram a 1ª janela
+        for t in novo.get("titulares", []):
+            if t["lugar"] != "GOL":
+                t["jogador_id"] = janelas[0]["lugares"][t["lugar"]]
+                t["nome"] = (jogadores.get(t["jogador_id"]) or {}).get("nome") or t["jogador_id"]
+    novo.pop("_desvio_troca", None)
+    return novo
 
 
 # ---------------------------------------------------------------------------
@@ -1609,6 +1703,7 @@ def _gerar_automatico_base(
             momentos,
             -round(valor / 5),
             len(res["ajustes_de_posicao"]),
+            res.get("_desvio_troca", 0),
             len(res["trocas"]),
             diferenca,
         )

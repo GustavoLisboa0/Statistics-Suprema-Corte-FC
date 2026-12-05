@@ -31,6 +31,7 @@ from escalacao import (
     gerar_automatico,
     gerar_escalacao,
     sugerir_fixos,
+    trocar_posicoes,
 )
 from models import lesao_ativa, punicao_ativa
 import tatica as tt
@@ -53,7 +54,13 @@ class RegraJogador(BaseModel):
     grupo_fixo: bool = False  # grupo que não roda: começa e fica o jogo todo
     funcao: Optional[FuncaoLinha] = None
     # Preferência (não obrigação) de quando ele é substituído; não muda o tempo de ninguém.
-    troca_pref: Optional[Literal["primeira", "intervalo", "ultima"]] = None
+    # "nenhuma" cancela, nesta partida, a preferência guardada no cadastro do jogador.
+    troca_pref: Optional[
+        Literal[
+            "comeca_fora", "primeira", "antes_intervalo", "intervalo", "depois_intervalo",
+            "ultima", "nenhuma",
+        ]
+    ] = None
 
 
 class Restricao(BaseModel):
@@ -122,6 +129,15 @@ class GerarPayload(BaseModel):
 class SalvarPayload(BaseModel):
     config: dict
     resultado: dict
+
+
+class TrocarPosicoesPayload(BaseModel):
+    """Ajuste manual: dois jogadores em campo numa janela trocam de lugar entre si."""
+
+    resultado: dict
+    janela: int = Field(ge=0)
+    jogador_a: str
+    jogador_b: str
 
 
 # ---------------------------------------------------------------------------
@@ -300,6 +316,8 @@ def gerar(partida_id: UUID, payload: GerarPayload, usuario: dict = Depends(exige
             "attr": {k: (atributos.get(j["id"]) or {}).get(k) for k in tt.ATRIBUTOS},
             "carac": (atributos.get(j["id"]) or {}).get("caracteristicas") or [],
             "prioridades": (atributos.get(j["id"]) or {}).get("prioridades") or {},
+            "troca_pref": (atributos.get(j["id"]) or {}).get("troca_pref"),
+            "peso_pref": (atributos.get(j["id"]) or {}).get("peso_pref"),
         }
         for j in convocados
     }
@@ -374,6 +392,7 @@ def gerar(partida_id: UUID, payload: GerarPayload, usuario: dict = Depends(exige
         "regras": [_texto_regra(r) for r in payload.composicao],
     }
     for alvo in [resultado, *[o["resultado"] for o in (opcoes or [])]]:
+        alvo.pop("_desvio_troca", None)  # uso interno do solver
         alvo["jogadores"] = jogadores_publicos
         alvo["plano_de_jogo"] = plano_de_jogo
     resposta = {
@@ -494,6 +513,20 @@ def _checar_resultado(corpo: SalvarPayload) -> None:
         resultado.get("janelas"), list
     ):
         raise HTTPException(status_code=422, detail="Resultado de escalação inválido")
+
+
+@router.post("/{partida_id}/escalacao/trocar-posicoes")
+def trocar_posicoes_na_janela(
+    partida_id: UUID, corpo: TrocarPosicoesPayload, usuario: dict = Depends(exige_editor)
+):
+    """Prévia do ajuste (não grava): devolve o resultado com as duas posições trocadas."""
+    _partida_ou_404(partida_id)
+    if not isinstance(corpo.resultado.get("janelas"), list):
+        raise HTTPException(status_code=422, detail="Resultado de escalação inválido")
+    try:
+        return {"resultado": trocar_posicoes(corpo.resultado, corpo.janela, corpo.jogador_a, corpo.jogador_b)}
+    except EscalacaoInviavel as erro:
+        raise HTTPException(status_code=422, detail=str(erro))
 
 
 @router.post("/{partida_id}/escalacao", status_code=201)

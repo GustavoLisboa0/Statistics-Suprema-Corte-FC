@@ -2,6 +2,7 @@ import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowLeftRight,
   ChevronDown,
   ClipboardList,
   Download,
@@ -26,6 +27,9 @@ import {
   fetchEscalacaoSalva,
   gerarEscalacao,
   salvarEscalacao,
+  trocarPosicoes as trocarPosicoesApi,
+  TROCA_PREFERENCIAS,
+  type TrocaPref,
   type Convocado,
   type EscalacaoSalva,
   type Funcao,
@@ -199,14 +203,158 @@ function PainelVisualizacao({ partida }: { partida: Match }) {
 // ---------------------------------------------------------------------------
 // Visão da escalação (campinho, banco, trocas, minutos) — admin e usuário
 // ---------------------------------------------------------------------------
+/** Minutos em que o jogador entra ou sai (para avisar se o pedido de troca foi atendido). */
+function viradasDe(resultado: ResultadoEscalacao, jogadorId: string) {
+  const pres = resultado.janelas.map((j) => Object.values(j.lugares).includes(jogadorId));
+  return resultado.janelas.filter((_, i) => i > 0 && pres[i] !== pres[i - 1]).map((j) => j.inicio);
+}
+
+/**
+ * Ajustes manuais do administrador sobre a escalação gerada (só aparecem no
+ * painel de admin): trocar duas posições num momento do jogo e pedir que um
+ * jogador seja substituído em outro momento (preferência, não obrigação).
+ */
+function AjustesDoAdmin({
+  resultado,
+  indice,
+  ocupado,
+  aoTrocarPosicoes,
+  aoPedirTroca,
+}: {
+  resultado: ResultadoEscalacao;
+  indice: number;
+  ocupado: boolean;
+  aoTrocarPosicoes: (janela: number, a: string, b: string) => void;
+  aoPedirTroca: (jogadorId: string, pref: TrocaPref | "nenhuma") => void;
+}) {
+  const janela = resultado.janelas[indice];
+  const emCampo = Object.entries(janela.lugares)
+    .filter(([lugar]) => lugar !== "GOL")
+    .map(([lugar, id]) => ({ lugar, id, nome: resultado.jogadores[id]?.nome ?? id }));
+  const [a, setA] = useState("");
+  const [b, setB] = useState("");
+  const [quem, setQuem] = useState("");
+  const [pref, setPref] = useState<TrocaPref | "nenhuma">("ultima");
+  const todos = Object.entries(resultado.jogadores)
+    .filter(([id]) => id !== resultado.goleiro_id)
+    .map(([id, j]) => ({ id, nome: j.nome }))
+    .sort((x, y) => x.nome.localeCompare(y.nome));
+  const valido = (id: string) => emCampo.some((j) => j.id === id);
+  const par = valido(a) && valido(b) && a !== b;
+
+  return (
+    <section aria-label="Ajustes do administrador" className={cn(SECAO, "space-y-5")}>
+      <div>
+        <h3 className={TITULO_SECAO}>Ajustes do administrador</h3>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Só você vê isto. Troque posições num momento ou peça uma substituição em outra hora.
+        </p>
+      </div>
+
+      <div className="space-y-2">
+        <Label>
+          Trocar duas posições entre {janela.inicio}' e {janela.fim}'
+        </Label>
+        <p className="text-xs text-muted-foreground">
+          Só muda de lugar nesse trecho. Quem entra, quem sai e o tempo de cada um continuam iguais.
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          {[
+            [a, setA, "Primeiro jogador"],
+            [b, setB, "Segundo jogador"],
+          ].map(([valor, set, rotulo], i) => (
+            <Select
+              key={i}
+              value={(valor as string) || undefined}
+              onValueChange={(v) => (set as (v: string) => void)(v)}
+            >
+              <SelectTrigger className="h-11 w-44" aria-label={rotulo as string}>
+                <SelectValue placeholder={rotulo as string} />
+              </SelectTrigger>
+              <SelectContent>
+                {emCampo.map((j) => (
+                  <SelectItem key={j.id} value={j.id}>
+                    {j.nome} · {j.lugar.slice(0, 3)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ))}
+          <Button
+            className="min-h-11 rounded-[10px]"
+            disabled={!par || ocupado}
+            onClick={() => {
+              aoTrocarPosicoes(indice, a, b);
+              setA("");
+              setB("");
+            }}
+          >
+            <ArrowLeftRight aria-hidden="true" /> Trocar
+          </Button>
+        </div>
+      </div>
+
+      <div className="space-y-2 border-t pt-4">
+        <Label>Quando substituir um jogador</Label>
+        <p className="text-xs text-muted-foreground">
+          É um pedido: o computador monta de novo tentando atender, sem mudar o tempo de ninguém. Se
+          não der, a escalação sai igual e você é avisado.
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Select value={quem || undefined} onValueChange={setQuem}>
+            <SelectTrigger className="h-11 w-44" aria-label="Jogador">
+              <SelectValue placeholder="Jogador" />
+            </SelectTrigger>
+            <SelectContent>
+              {todos.map((j) => (
+                <SelectItem key={j.id} value={j.id}>
+                  {j.nome}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select value={pref} onValueChange={(v) => setPref(v as TrocaPref | "nenhuma")}>
+            <SelectTrigger className="h-11 w-56" aria-label="Quando substituir">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="nenhuma">Sem preferência (esquecer o pedido)</SelectItem>
+              {TROCA_PREFERENCIAS.map((t) => (
+                <SelectItem key={t.valor} value={t.valor}>
+                  {t.nome}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Button
+            variant="outline"
+            className="min-h-11 rounded-[10px] bg-card"
+            disabled={!quem || ocupado}
+            onClick={() => aoPedirTroca(quem, pref)}
+          >
+            <RefreshCw aria-hidden="true" /> Tentar
+          </Button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 const VisaoEscalacao = memo(function VisaoEscalacao({
   resultado,
   partida,
   acoes,
+  ajustes,
 }: {
   resultado: ResultadoEscalacao;
   partida: Match;
   acoes?: React.ReactNode;
+  /** Só no painel de admin: ajustes manuais sobre a escalação. */
+  ajustes?: {
+    ocupado: boolean;
+    aoTrocarPosicoes: (janela: number, a: string, b: string) => void;
+    aoPedirTroca: (jogadorId: string, pref: TrocaPref | "nenhuma") => void;
+  };
 }) {
   const [indice, setIndice] = useState(0);
   const idx = Math.min(indice, resultado.janelas.length - 1);
@@ -334,6 +482,16 @@ const VisaoEscalacao = memo(function VisaoEscalacao({
               </ul>
             )}
           </section>
+
+          {ajustes && (
+            <AjustesDoAdmin
+              resultado={resultado}
+              indice={idx}
+              ocupado={ajustes.ocupado}
+              aoTrocarPosicoes={ajustes.aoTrocarPosicoes}
+              aoPedirTroca={ajustes.aoPedirTroca}
+            />
+          )}
 
           <section aria-label="Substituições" className={cn(SECAO, "space-y-4")}>
             <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -736,9 +894,10 @@ function FormularioAdmin({
       comparar?: boolean;
       fixos?: string[];
       mudancas?: { minuto: number; formacao: string }[];
+      regras?: Record<string, RegraJogador>;
     },
   ): GerarPayload => {
-    const regrasBase = limparRegras(regras, new Set(elenco.map((j) => j.id)));
+    const regrasBase = limparRegras(opcoes?.regras ?? regras, new Set(elenco.map((j) => j.id)));
     for (const id of opcoes?.fixos ?? []) regrasBase[id] = { ...regrasBase[id], grupo_fixo: true };
     return {
       goleiro_id: goleiroId,
@@ -868,6 +1027,45 @@ function FormularioAdmin({
     },
     onError: (e: Error) => toast.error(e.message),
   });
+
+  // Ajuste manual: dois jogadores trocam de posição num momento (não grava; mexe só no que está na tela).
+  const trocarPosicoes = useMutation({
+    mutationFn: ({ janela, a, b }: { janela: number; a: string; b: string }) =>
+      trocarPosicoesApi(partida.id, resultadoAtual!, janela, a, b),
+    onSuccess: ({ resultado }) => {
+      setPrevia((p) =>
+        p
+          ? opcaoAtual
+            ? {
+                ...p,
+                opcoes: p.opcoes?.map((o, i) => (i === opcaoSel ? { ...o, resultado } : o)),
+              }
+            : { ...p, resultado }
+          : p,
+      );
+      toast.success("Posições trocadas. Lembre de salvar a escalação.");
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  // Pede uma troca de momento para um jogador e monta de novo (a preferência pode não ser atendida).
+  const pedirTroca = (jogadorId: string, pref: TrocaPref | "nenhuma") => {
+    const antes = resultadoAtual ? viradasDe(resultadoAtual, jogadorId).join(",") : "";
+    const novas = { ...regras, [jogadorId]: { ...regras[jogadorId], troca_pref: pref } };
+    setRegras(novas);
+    gerar.mutate(montarPayload(semente, restricoes, { comparar: automatico, regras: novas }), {
+      onSuccess: (resposta) => {
+        const atual = resposta.opcoes?.[0]?.resultado ?? resposta.resultado;
+        const nome = resposta.resultado.jogadores[jogadorId]?.nome ?? "O jogador";
+        if (pref === "nenhuma") toast.success(`Pedido de ${nome} removido.`);
+        else if (viradasDe(atual, jogadorId).join(",") === antes)
+          toast.info(
+            `${nome} continua igual: não deu para atender sem mudar o tempo de alguém ou quebrar outra regra.`,
+          );
+        else toast.success(`Montado de novo com o pedido de ${nome}.`);
+      },
+    });
+  };
 
   const rodar = (sementeUsada = semente, restr = restricoes) => {
     if (!goleiroId) {
@@ -1185,10 +1383,13 @@ function FormularioAdmin({
                                 <SelectValue />
                               </SelectTrigger>
                               <SelectContent>
-                                <SelectItem value="livre">Tanto faz</SelectItem>
-                                <SelectItem value="primeira">Primeira troca</SelectItem>
-                                <SelectItem value="intervalo">No intervalo</SelectItem>
-                                <SelectItem value="ultima">Última troca</SelectItem>
+                                <SelectItem value="livre">Do cadastro</SelectItem>
+                                <SelectItem value="nenhuma">Nenhuma</SelectItem>
+                                {TROCA_PREFERENCIAS.map((t) => (
+                                  <SelectItem key={t.valor} value={t.valor}>
+                                    {t.nome}
+                                  </SelectItem>
+                                ))}
                               </SelectContent>
                             </Select>
                           </td>
@@ -1207,9 +1408,10 @@ function FormularioAdmin({
                 </table>
               </div>
               <p className="text-xs text-muted-foreground">
-                <strong>Troca preferida</strong> é só um pedido: o computador tenta respeitar, mas
-                sem mudar os minutos de ninguém e sem quebrar as outras regras. Quem joga o jogo
-                todo, ou só tem uma escala possível, pode não ser atendido.
+                <strong>Troca preferida</strong> usa a do cadastro do jogador (Atributos); aqui você
+                muda só para esta partida. É um pedido: o computador tenta respeitar, mas sem mudar
+                os minutos de ninguém e sem quebrar as outras regras. Quem joga o jogo todo, ou só
+                tem uma escala possível, pode não ser atendido.
               </p>
               <div className="space-y-4 rounded-xl border bg-raised p-4">
                 <label className="flex items-start gap-3 text-sm">
@@ -1318,6 +1520,11 @@ function FormularioAdmin({
               <VisaoEscalacao
                 resultado={resultadoAtual}
                 partida={partida}
+                ajustes={{
+                  ocupado: trocarPosicoes.isPending || gerar.isPending,
+                  aoTrocarPosicoes: (janela, a, b) => trocarPosicoes.mutate({ janela, a, b }),
+                  aoPedirTroca: pedirTroca,
+                }}
                 acoes={
                   <>
                     <Button

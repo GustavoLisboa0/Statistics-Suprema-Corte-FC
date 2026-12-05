@@ -4,7 +4,7 @@ Arquivo de memória entre sessões. Registra permissões concedidas, decisões
 tomadas, features entregues e erros já diagnosticados (com a solução), para
 não repetir investigação.
 
-Última atualização: 2026-12-05 (5.14)
+Última atualização: 2026-12-05 (5.15)
 
 > **Manutenção obrigatória (instrução do usuário, 2026-08-07):** este arquivo
 > deve ser atualizado sempre que houver algo que caiba nas seções abaixo —
@@ -1344,6 +1344,23 @@ existia). **É preferência, nunca obrigação, e não pode mexer no tempo.**
 - "Intervalo" = a troca mais próxima de `duracao/2`.
 - Testes: `test_escalacao.py` (3 novos, elenco real do time) e
   `test_escalacao_api.py` (aceita/recusa valor inválido). 133 testes ok.
+
+## 5.15 Escalador: preferência de troca e peso no cadastro, ajustes na escalação (2026-12-05, `updates-breno`)
+
+- **Atributos do jogador (só admin)** ganharam `troca_pref` (começar fora, primeira,
+  antes do intervalo, intervalo, depois do intervalo, última) e `peso_pref` (1–5;
+  organizador = 5, convidado = 1). **Migração `database/migration_015_preferencia_troca.sql`
+  — rodar no Supabase** (a 014, de prioridades, também, se ainda não rodou). Banco local não precisa.
+- A regra por partida (`regras[jid].troca_pref`) vence o cadastro; valor `"nenhuma"` cancela a do cadastro.
+- **Peso maior vence conflito de preferência** e também **prefere começar como titular**,
+  salvo se prefere `comeca_fora`. Tempo igual para todos tem sempre prioridade: tudo é
+  preferência (penalidade em minutos × peso), nunca obrigação; `_desvio_troca` é chave
+  interna do resultado, removida no router.
+- **Ajustes na escalação gerada (só admin, `AjustesDoAdmin` em `escalacao.tsx`):** trocar
+  duas posições numa janela (`POST /partidas/{id}/escalacao/trocar-posicoes`, só muda
+  lugares, não minutos nem entradas/saídas, não grava até salvar) e pedir "substituir
+  este jogador em tal momento" (regera com override da regra; avisa se não deu para atender).
+- Testes: 141 ok (rodar com venv fora do repo e `LOCAL_DB=1`).
 
 ## 6. Pendências e pontos em aberto
 
