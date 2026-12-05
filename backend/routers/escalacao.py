@@ -275,8 +275,8 @@ def gerar(partida_id: UUID, payload: GerarPayload, usuario: dict = Depends(exige
         chaves = tt.ATRIBUTOS if r.tipo == "atributo" else tt.CARACTERISTICAS
         if r.modo not in modos or r.chave not in chaves:
             raise HTTPException(status_code=422, detail="Regra de composição inválida")
-    precisa_perfis = bool(payload.tatica or payload.composicao or payload.quantos_fixos)
-    atributos = carregar_atributos() if precisa_perfis else {}
+    # Sempre carrega: a prioridade por posição (1–5) vale em qualquer escalação.
+    atributos = carregar_atributos()
     qualidade = None
     if payload.tatica:
         qualidade = {
@@ -297,6 +297,7 @@ def gerar(partida_id: UUID, payload: GerarPayload, usuario: dict = Depends(exige
         j["id"]: {
             "attr": {k: (atributos.get(j["id"]) or {}).get(k) for k in tt.ATRIBUTOS},
             "carac": (atributos.get(j["id"]) or {}).get("caracteristicas") or [],
+            "prioridades": (atributos.get(j["id"]) or {}).get("prioridades") or {},
         }
         for j in convocados
     }

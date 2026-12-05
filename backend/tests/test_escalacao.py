@@ -183,3 +183,93 @@ def test_janelas_somam_a_duracao():
 def test_sem_substituicoes_ninguem_troca():
     r = gerar_escalacao(jogadores(), "G1", n_substituicoes=0)
     assert r["trocas"] == [] and len(r["janelas"]) == 1
+
+
+# ---------------------------------------------------------------------------
+# Prioridade (1–5) por posição
+# ---------------------------------------------------------------------------
+def test_niveis_por_funcao_usa_o_cadastro_e_cai_na_ordem():
+    from escalacao import niveis_por_funcao
+
+    # Sem prioridade cadastrada: principal 5, segunda 3, demais 2.
+    assert niveis_por_funcao(["zagueiro", "volante", "meia"]) == {"ZAG": 5, "VOL": 3, "MEI": 2}
+    # Com prioridade: vale o cadastrado; função com 2 posições usa a maior.
+    n = niveis_por_funcao(
+        ["lateral_direito", "lateral_esquerdo", "volante"],
+        {"lateral_direito": 2, "lateral_esquerdo": 4, "volante": 1},
+    )
+    assert n == {"LAT": 4, "VOL": 1}
+    # Valor inválido é ignorado (cai no padrão da ordem).
+    assert niveis_por_funcao(["zagueiro"], {"zagueiro": 9}) == {"ZAG": 5}
+
+
+def _inversoes(r, principal):
+    """Janelas em que dois jogadores estão cada um na função principal do outro."""
+    total = 0
+    for jan in r["janelas"]:
+        pos = {n: lugar[:3] for lugar, n in jan["lugares"].items() if lugar != "GOL"}
+        nomes = list(pos)
+        for i, a in enumerate(nomes):
+            for b in nomes[i + 1 :]:
+                if (
+                    pos[a] != principal[a]
+                    and pos[b] != principal[b]
+                    and pos[a] == principal[b]
+                    and pos[b] == principal[a]
+                ):
+                    total += 1
+    return total
+
+
+def test_volante_e_zagueiro_nao_ficam_trocados_de_posicao():
+    # Caso real: Caio (zagueiro/volante) e Wagner (volante/zagueiro) não podem
+    # estar em campo cada um na posição principal do outro.
+    elenco = [
+        ("G1", ["goleiro"]),
+        ("Caio", ["zagueiro", "volante"]),
+        ("Wagner", ["volante", "zagueiro"]),
+        ("Z1", ["zagueiro"]),
+        ("Z2", ["zagueiro", "lateral_direito"]),
+        ("L1", ["lateral_direito", "zagueiro"]),
+        ("L2", ["lateral_esquerdo"]),
+        ("V1", ["volante", "meia"]),
+        ("V2", ["volante"]),
+        ("M1", ["meia", "volante"]),
+        ("M2", ["meia_esquerda"]),
+        ("M3", ["meia_atacante", "atacante"]),
+        ("A1", ["atacante"]),
+        ("A2", ["centro_avante"]),
+        ("A3", ["ponta_direita", "meia"]),
+    ]
+    js = jogadores(elenco)
+    principal = {n: funcoes_do_jogador(p)[0] for n, p in elenco if n != "G1"}
+    for semente in range(12):
+        for dur in (60, 90):
+            r = gerar_escalacao(js, "G1", duracao=dur, semente=semente)
+            assert _inversoes(r, principal) == 0
+
+
+def test_prioridade_maior_decide_quem_joga_na_posicao():
+    # Dois jogam de volante ou zagueiro; quem tem prioridade 5 em VOL fica no VOL.
+    elenco = [
+        ("G1", ["goleiro"]),
+        ("A", ["zagueiro", "volante"]),
+        ("B", ["zagueiro", "volante"]),
+        ("Z1", ["zagueiro"]),
+        ("L1", ["lateral_direito"]),
+        ("L2", ["lateral_esquerdo"]),
+        ("V1", ["volante"]),
+        ("M1", ["meia"]),
+        ("M2", ["meia"]),
+        ("A1", ["atacante"]),
+        ("A2", ["atacante"]),
+    ]
+    js = jogadores(elenco)
+    perfis = {
+        "A": {"prioridades": {"zagueiro": 5, "volante": 1}},
+        "B": {"prioridades": {"zagueiro": 1, "volante": 5}},
+    }
+    r = gerar_escalacao(js, "G1", duracao=60, n_substituicoes=0, perfis=perfis)
+    lugares = r["janelas"][0]["lugares"]
+    quem = {n: lugar[:3] for lugar, n in lugares.items()}
+    assert quem["A"] == "ZAG" and quem["B"] == "VOL"

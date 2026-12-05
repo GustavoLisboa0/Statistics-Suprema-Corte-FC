@@ -103,6 +103,13 @@ DURACAO_PADRAO = 90
 SUBSTITUICOES_PADRAO = 5
 TROCAS_POR_VEZ_PADRAO = 2
 
+# Prioridade de 1 a 5 que o admin dá a cada posição do jogador (5 = sempre que
+# possível ali, 1 = só se precisar). Sem valor cadastrado, vale pela ordem das
+# posições: principal 5, segunda 3, demais 2.
+NIVEL_MAX = 5
+NIVEL_PADRAO = (5, 3, 2)
+PESO_NIVEL = 3.0  # custo de cada nível abaixo de 5 (precisa vencer a "estabilidade" de quem já está em campo)
+
 _PROIBIDO = 1_000_000  # custo de um encaixe impossível no húngaro
 _OBRIGATORIO = -1_000  # custo (bônus) de quem tem que estar em campo
 
@@ -202,6 +209,25 @@ def _cabe_nos_lugares(
 # ---------------------------------------------------------------------------
 # Preparação dos dados
 # ---------------------------------------------------------------------------
+def niveis_por_funcao(posicoes: list[str], prioridades: Optional[dict] = None) -> dict[str, int]:
+    """
+    Prioridade (1–5) do jogador em cada função do campo. Uma função reúne várias
+    posições (ex.: lateral direito e esquerdo viram LAT): vale a maior
+    prioridade entre as posições dela.
+    """
+    prioridades = prioridades or {}
+    niveis: dict[str, int] = {}
+    for i, pos in enumerate(posicoes or []):
+        funcao = POSICAO_PARA_FUNCAO.get(pos)
+        if not funcao:
+            continue
+        nivel = prioridades.get(pos)
+        if not isinstance(nivel, int) or not 1 <= nivel <= NIVEL_MAX:
+            nivel = NIVEL_PADRAO[min(i, len(NIVEL_PADRAO) - 1)]
+        niveis[funcao] = max(niveis.get(funcao, 0), nivel)
+    return niveis
+
+
 def funcoes_do_jogador(posicoes: list[str]) -> list[str]:
     """Funções do 4-4-2 que o jogador joga, na ordem (principal primeiro)."""
     vistas: list[str] = []
@@ -339,6 +365,8 @@ class _Jogador:
         # tenha dito o contrário (aí a regra é contraditória e dá erro).
         if self.grupo_fixo and self.comeca is None:
             self.comeca = "titular"
+        niveis = niveis_por_funcao(dados.get("posicoes", []), perfil.get("prioridades"))
+        self.nivel: dict[str, int] = {f: niveis.get(f, NIVEL_PADRAO[1]) for f in self.funcoes}
         self.chave = tuple(sorted(self.funcoes))  # para o cache de encaixe
         # Qualidade por função (V2, só com tática): {"ZAG": 0.6, ...}
         qual = qual or {}
@@ -349,6 +377,10 @@ class _Jogador:
 
     def rank_funcao(self, funcao: str) -> int:
         return self.funcoes.index(funcao)
+
+    def custo_prioridade(self, funcao: str) -> float:
+        """0 na função preferida (nível 5); sobe quanto menor a prioridade dele ali."""
+        return PESO_NIVEL * (NIVEL_MAX - self.nivel.get(funcao, NIVEL_PADRAO[1]))
 
     def disponivel(self, janela: tuple[int, int], duracao: int, indice: int) -> bool:
         inicio, fim = janela
@@ -441,14 +473,17 @@ def _atribuir_lugares(
             if funcao not in j.funcoes:
                 linha.append(_PROIBIDO)
             elif j.id in anterior:  # continua em campo
+                # Estabilidade (ficar onde está) + prioridade do jogador na função:
+                # dois que se trocariam de função só ficam assim se a prioridade pedir.
                 if anterior[j.id] == lugar:
-                    linha.append(0)
+                    base = 0
                 elif anterior[j.id][:3] == funcao:
-                    linha.append(1)
+                    base = 1
                 else:
-                    linha.append(10)
+                    base = 5
+                linha.append(base + j.custo_prioridade(funcao))
             else:  # entrando (ou 1ª janela)
-                base = 3 * j.rank_funcao(funcao)
+                base = j.custo_prioridade(funcao)
                 if lugares_ocupados:
                     base += 0 if lugar in vagos else 5
                 linha.append(base)
@@ -500,7 +535,7 @@ def _escolher_titulares(
                 bonus = _OBRIGATORIO if j in obrigatorios else 0
                 desempate = rng.random() * 0.9 if rng else ordem * 0.001
                 linha_custo.append(
-                    bonus + 3 * j.rank_funcao(funcao) + desempate - peso_q * j.q.get(funcao, 0.0)
+                    bonus + j.custo_prioridade(funcao) + desempate - peso_q * j.q.get(funcao, 0.0)
                 )
         custo.append(linha_custo)
     escolha = _hungaro(custo)

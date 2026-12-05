@@ -4,7 +4,7 @@ Arquivo de memória entre sessões. Registra permissões concedidas, decisões
 tomadas, features entregues e erros já diagnosticados (com a solução), para
 não repetir investigação.
 
-Última atualização: 2026-12-01
+Última atualização: 2026-12-05
 
 > **Manutenção obrigatória (instrução do usuário, 2026-08-07):** este arquivo
 > deve ser atualizado sempre que houver algo que caiba nas seções abaixo —
@@ -1288,6 +1288,39 @@ tempos), e a aba do preview oculta faz `requestAnimationFrame` rodar a ~1 Hz
   ainda não existe: o usuário passa o link depois.
 - Branch `updates-breno` foi recriada a partir da `main` atual (a antiga
   estava 14 commits atrás, toda contida na main).
+
+## 5.13 Escalador: prioridade (1–5) por posição (2026-12-05, branch `updates-breno`)
+
+**Bug relatado:** volante/zagueiro trocados em campo (Caio, zagueiro→volante,
+jogava de volante enquanto Wagner, volante→zagueiro, jogava de zagueiro, no
+minuto 54). **Causa:** quem já estava em campo tinha custo 0 para ficar no
+lugar (e 10 para mudar de função) sem olhar a preferência do jogador; só quem
+*entrava* era avaliado pela ordem das posições. Dois jogadores "presos" nos
+lugares errados nunca se corrigiam. Reproduzido com um elenco de teste (130
+inversões em 60 gerações) → 0 depois do ajuste.
+
+**Regra nova (pedido do usuário):** o admin dá a cada posição do jogador um
+nível de **1 a 5** (5 = sempre que possível ali, 4 prefere, 3 meio a meio, 2
+prefere não, 1 só se precisar). Em disputa pela mesma posição, vence o maior
+nível. Só admin vê (diálogo de atributos, seção "Prioridade por posição").
+- Guardado em `atributos_jogador.prioridades` (jsonb `{posicao: nivel}`),
+  **migração `database/migration_014_prioridade_posicoes.sql` — rodar no
+  Supabase** antes de salvar prioridades em produção.
+- Posição sem nível usa a ordem do cadastro: principal 5, segunda 3, demais 2
+  (`NIVEL_PADRAO`). O solver trabalha por **função** (ZAG/LAT/VOL/MEI/ATA);
+  posições da mesma função (ex.: lateral dir./esq.) valem pelo maior nível
+  (`niveis_por_funcao()` em `escalacao.py`).
+- Custo: `_Jogador.custo_prioridade()` = `PESO_NIVEL (3) × (5 − nível)`, somado
+  em `_atribuir_lugares` (agora também para quem **continua** em campo) e em
+  `_escolher_titulares`. Mudar de função mid-jogo custa 5 (era 10) para que a
+  prioridade consiga desfazer uma troca errada; `PESO_NIVEL` maior que 3 já
+  quebra `test_composicao_de_atributo_nos_volantes` (a prioridade passa a
+  engolir as regras de composição).
+- Router: `routers/escalacao.py` agora **sempre** carrega `atributos_jogador`
+  (antes só com tática/composição) e passa `prioridades` dentro de `perfis`.
+- Testes novos: `test_escalacao.py` (níveis, caso Caio/Wagner, prioridade
+  decide) e `test_escalacao_api.py` (salvar/validar, só admin).
+- Rodar testes fora do Windows: venv no scratchpad + `LOCAL_DB=1 python -m pytest tests`.
 
 ## 6. Pendências e pontos em aberto
 

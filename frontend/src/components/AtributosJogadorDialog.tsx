@@ -5,12 +5,14 @@ import { toast } from "sonner";
 
 import {
   ATRIBUTOS,
+  NIVEIS_PRIORIDADE,
+  NIVEL_PADRAO,
   fetchAtributos,
   fetchCatalogo,
   salvarAtributos,
   type AtributoId,
 } from "@/lib/escalacao";
-import type { Player } from "@/lib/football";
+import { POSITION_LABELS, type Player } from "@/lib/football";
 import { NumberInput } from "@/components/NumberInput";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -55,6 +57,10 @@ export function AtributosJogadorDialog({ player, open, onOpenChange }: Props) {
   );
   const [carac, setCarac] = useState<string[]>([]);
   const [nota, setNota] = useState("");
+  const [prioridades, setPrioridades] = useState<Record<string, number>>({});
+
+  // Posições que o escalador usa (goleiro é fixo e não entra na rotação).
+  const posicoesDeLinha = (player?.positions ?? []).filter((p) => p !== "goleiro");
 
   useEffect(() => {
     if (!open) return;
@@ -65,7 +71,16 @@ export function AtributosJogadorDialog({ player, open, onOpenChange }: Props) {
     );
     setCarac(atual?.caracteristicas ?? []);
     setNota(atual?.nota ?? "");
-  }, [open, atual]);
+    // Mostra o que o sistema usa de verdade: o salvo, ou o padrão pela ordem das posições.
+    setPrioridades(
+      Object.fromEntries(
+        (player?.positions ?? []).map((pos, i) => [
+          pos,
+          atual?.prioridades?.[pos] ?? NIVEL_PADRAO[Math.min(i, NIVEL_PADRAO.length - 1)],
+        ]),
+      ),
+    );
+  }, [open, atual, player]);
 
   const salvar = useMutation({
     mutationFn: () =>
@@ -74,6 +89,7 @@ export function AtributosJogadorDialog({ player, open, onOpenChange }: Props) {
           ATRIBUTOS.map((a) => [a.id, Number(valores[a.id]) || null]),
         ) as Record<AtributoId, number | null>),
         caracteristicas: carac,
+        prioridades: Object.fromEntries(posicoesDeLinha.map((p) => [p, prioridades[p]])),
         nota: nota.trim() || null,
       }),
     onSuccess: () => {
@@ -120,6 +136,54 @@ export function AtributosJogadorDialog({ player, open, onOpenChange }: Props) {
                 </div>
               ))}
             </div>
+
+            {posicoesDeLinha.length > 0 && (
+              <div className="space-y-2">
+                <Label>Prioridade por posição</Label>
+                <p className="text-xs text-muted-foreground">
+                  De 1 a 5: quanto o escalador deve preferir pôr o jogador ali. 5 = sempre que
+                  possível; 3 = meio a meio; 1 = só se precisar. Quando dois jogadores disputam a
+                  mesma posição, a maior prioridade fica com ela.
+                </p>
+                <div className="space-y-2">
+                  {posicoesDeLinha.map((pos) => (
+                    <div
+                      key={pos}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border p-2.5"
+                    >
+                      <span className="text-sm font-semibold">{POSITION_LABELS[pos]}</span>
+                      <div
+                        role="radiogroup"
+                        aria-label={`Prioridade em ${POSITION_LABELS[pos]}`}
+                        className="flex gap-1"
+                      >
+                        {NIVEIS_PRIORIDADE.map((n) => {
+                          const ativo = prioridades[pos] === n.valor;
+                          return (
+                            <button
+                              key={n.valor}
+                              type="button"
+                              role="radio"
+                              aria-checked={ativo}
+                              title={n.nome}
+                              onClick={() => setPrioridades((s) => ({ ...s, [pos]: n.valor }))}
+                              className={cn(
+                                "num size-11 rounded-lg border text-base transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                ativo
+                                  ? "border-accent bg-accent font-bold text-accent-foreground"
+                                  : "bg-card text-muted-foreground hover:bg-raised",
+                              )}
+                            >
+                              {n.valor}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="space-y-2">
               <Label>Características</Label>

@@ -517,7 +517,20 @@ export type AtributosJogador = {
   numero_camisa: number | null;
   nota: string | null;
   caracteristicas: string[];
+  /** Prioridade 1–5 por posição (chave = posição do cadastro). Vazio = padrão pela ordem. */
+  prioridades: Record<string, number>;
 } & Record<AtributoId, number | null>;
+
+/** Nível padrão de cada posição quando o admin ainda não definiu: principal 5, segunda 3, demais 2. */
+export const NIVEL_PADRAO = [5, 3, 2] as const;
+
+export const NIVEIS_PRIORIDADE = [
+  { valor: 1, nome: "Só se precisar" },
+  { valor: 2, nome: "Prefere não" },
+  { valor: 3, nome: "Meio a meio" },
+  { valor: 4, nome: "Prefere" },
+  { valor: 5, nome: "Sempre que possível" },
+] as const;
 
 export type Adversario = {
   id?: string;
@@ -557,6 +570,7 @@ export const salvarAtributos = (
   corpo: Partial<Record<AtributoId, number | null>> & {
     nota?: string | null;
     caracteristicas?: string[];
+    prioridades?: Record<string, number>;
   },
 ) => api.put(`/atributos/${jogadorId}`, corpo);
 export const fetchNota = (partidaId: string) =>

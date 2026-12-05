@@ -371,3 +371,20 @@ def test_avaliar_grupos_de_quem_joga_o_jogo_todo(api):
     assert all(len(set(g["fixos"])) == 2 for g in grupos)
     # variedade: nem todo grupo tem o mesmo jogador
     assert len({i for g in grupos for i in g["fixos"]}) > 3
+
+
+def test_prioridades_por_posicao_salvar_e_validar(api):
+    c = api["c"]
+    j = next(j for j in api["jogadores"] if "zagueiro" in j["posicoes"])
+    url = f"/atributos/{j['id']}"
+    ok = c.put(url, json={"prioridades": {"zagueiro": 4}}, headers=api["admin"])
+    assert ok.status_code == 200, ok.text
+    item = next(a for a in c.get("/atributos", headers=api["admin"]).json() if a["jogador_id"] == j["id"])
+    assert item["prioridades"] == {"zagueiro": 4}
+    # fora de 1–5, posição inexistente e goleiro são recusados
+    assert c.put(url, json={"prioridades": {"zagueiro": 6}}, headers=api["admin"]).status_code == 422
+    assert c.put(url, json={"prioridades": {"zagueiro": 0}}, headers=api["admin"]).status_code == 422
+    assert c.put(url, json={"prioridades": {"pivo": 3}}, headers=api["admin"]).status_code == 422
+    assert c.put(url, json={"prioridades": {"goleiro": 3}}, headers=api["admin"]).status_code == 422
+    # usuário comum não vê nem salva
+    assert c.put(url, json={"prioridades": {"zagueiro": 5}}, headers=api["comum"]).status_code == 403

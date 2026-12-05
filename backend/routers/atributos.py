@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 
 import tatica
 from auth import exige_editor
-from escalacao import FORMACOES
+from escalacao import FORMACOES, NIVEL_MAX, POSICAO_PARA_FUNCAO
 from database import supabase
 
 router = APIRouter(tags=["Escalação (interno)"])
@@ -27,6 +27,9 @@ class AtributosPayload(BaseModel):
     visao: Optional[int] = Field(default=None, ge=1, le=100)
     nota: Optional[str] = Field(default=None, max_length=1000)
     caracteristicas: list[str] = []
+    # Prioridade (1–5) de cada posição do jogador: 5 = sempre que possível ali,
+    # 1 = só se precisar. Chave = posição do cadastro (ex.: "zagueiro").
+    prioridades: dict[str, int] = {}
 
 
 class AdversarioPayload(BaseModel):
@@ -119,6 +122,7 @@ def listar_atributos(usuario: dict = Depends(exige_editor)):
                 **{k: a.get(k) for k in tatica.ATRIBUTOS},
                 "nota": a.get("nota"),
                 "caracteristicas": a.get("caracteristicas") or [],
+                "prioridades": a.get("prioridades") or {},
             }
         )
     return saida
@@ -134,7 +138,14 @@ def salvar_atributos(
     desconhecidas = [c for c in corpo.caracteristicas if c not in tatica.CARACTERISTICAS]
     if desconhecidas:
         raise HTTPException(status_code=422, detail=f"Característica desconhecida: {desconhecidas[0]}")
-    dados = {k: getattr(corpo, k) for k in [*tatica.ATRIBUTOS, "nota", "caracteristicas"]}
+    for posicao, nivel in corpo.prioridades.items():
+        if posicao not in POSICAO_PARA_FUNCAO or posicao == "goleiro":
+            raise HTTPException(status_code=422, detail=f"Posição desconhecida: {posicao}")
+        if not 1 <= nivel <= NIVEL_MAX:
+            raise HTTPException(status_code=422, detail=f"A prioridade vai de 1 a {NIVEL_MAX}")
+    dados = {
+        k: getattr(corpo, k) for k in [*tatica.ATRIBUTOS, "nota", "caracteristicas", "prioridades"]
+    }
     tabela = supabase.table("atributos_jogador")
     if tabela.select("*").eq("jogador_id", jid).execute().data:
         return (
