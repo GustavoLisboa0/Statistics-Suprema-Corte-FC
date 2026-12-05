@@ -53,11 +53,30 @@ cd ..
 
 echo [4/4] Abrindo backend e site em janelas separadas...
 start "Backend (porta 8000) - nao feche" cmd /k "cd /d %~dp0backend && set LOCAL_DB=1 && venv\Scripts\python.exe -m uvicorn main:app --port 8000"
-start "Site (porta 3000) - nao feche" cmd /k "cd /d %~dp0frontend && npm run dev -- --port 3000"
+rem Forca o site a falar com o backend LOCAL (ignora qualquer .env antigo na pasta frontend).
+start "Site (porta 3000) - nao feche" cmd /k "cd /d %~dp0frontend && set VITE_API_BASE_URL=http://127.0.0.1:8000 && npm run dev -- --port 3000"
 
 echo.
-echo Aguardando o site subir...
-timeout /t 12 /nobreak >nul
+echo Aguardando o backend responder...
+set /a tentativas=0
+:espera
+curl -s -o nul http://127.0.0.1:8000/docs
+if not errorlevel 1 goto backend_ok
+set /a tentativas+=1
+if %tentativas% geq 30 goto backend_falhou
+timeout /t 2 /nobreak >nul
+goto espera
+
+:backend_falhou
+echo.
+echo [ERRO] O backend nao respondeu em http://127.0.0.1:8000
+echo        Olhe a janela preta "Backend" e me mande a mensagem de erro que aparece nela.
+pause
+exit /b 1
+
+:backend_ok
+echo Backend respondendo. Aguardando o site subir...
+timeout /t 8 /nobreak >nul
 start http://localhost:3000
 
 echo.
