@@ -388,3 +388,21 @@ def test_prioridades_por_posicao_salvar_e_validar(api):
     assert c.put(url, json={"prioridades": {"goleiro": 3}}, headers=api["admin"]).status_code == 422
     # usuário comum não vê nem salva
     assert c.put(url, json={"prioridades": {"zagueiro": 5}}, headers=api["comum"]).status_code == 403
+
+
+def test_gerar_aceita_preferencia_de_troca_por_jogador(api):
+    c, pid = api["c"], api["partida"]
+    j = next(j for j in api["jogadores"] if j["posicoes"] != ["goleiro"])
+    base = f"/partidas/{pid}/escalacao/gerar"
+    ok = c.post(
+        base,
+        json={"goleiro_id": api["goleiro"], "regras": {j["id"]: {"troca_pref": "intervalo"}}},
+        headers=api["admin"],
+    )
+    assert ok.status_code == 200, ok.text
+    ruim = c.post(
+        base,
+        json={"goleiro_id": api["goleiro"], "regras": {j["id"]: {"troca_pref": "quando-quiser"}}},
+        headers=api["admin"],
+    )
+    assert ruim.status_code == 422

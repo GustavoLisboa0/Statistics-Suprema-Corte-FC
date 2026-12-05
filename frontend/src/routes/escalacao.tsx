@@ -424,6 +424,7 @@ function limparRegras(regras: Record<string, RegraJogador>, ids: Set<string>) {
     if (r.comeca) limpa.comeca = r.comeca;
     if (r.nao_sai) limpa.nao_sai = true;
     if (r.grupo_fixo) limpa.grupo_fixo = true;
+    if (r.troca_pref) limpa.troca_pref = r.troca_pref;
     if (Object.keys(limpa).length) saida[id] = limpa;
   }
   return saida;
@@ -1095,7 +1096,7 @@ function FormularioAdmin({
           {mostrarAvancado && (
             <div className="space-y-5">
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[600px] border-collapse text-sm">
+                <table className="w-full min-w-[760px] border-collapse text-sm">
                   <thead>
                     <tr className="text-left text-xs uppercase tracking-[0.06em] text-muted-foreground">
                       <th scope="col" className="py-2 pr-2 font-semibold">
@@ -1109,6 +1110,9 @@ function FormularioAdmin({
                       </th>
                       <th scope="col" className="px-2 py-2 text-center font-semibold">
                         Só 2º tempo
+                      </th>
+                      <th scope="col" className="px-2 py-2 font-semibold">
+                        Troca preferida
                       </th>
                       <th scope="col" className="py-2 pl-2 text-right font-semibold">
                         Jogo todo
@@ -1164,6 +1168,30 @@ function FormularioAdmin({
                               aria-label={`${j.nome} entra só no segundo tempo`}
                             />
                           </td>
+                          <td className="px-2 py-2">
+                            <Select
+                              value={r.troca_pref ?? "livre"}
+                              onValueChange={(v) =>
+                                mudarRegra(j.id, {
+                                  troca_pref:
+                                    v === "livre" ? undefined : (v as RegraJogador["troca_pref"]),
+                                })
+                              }
+                            >
+                              <SelectTrigger
+                                className="h-11 w-40"
+                                aria-label={`${j.nome}: momento preferido da troca`}
+                              >
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="livre">Tanto faz</SelectItem>
+                                <SelectItem value="primeira">Primeira troca</SelectItem>
+                                <SelectItem value="intervalo">No intervalo</SelectItem>
+                                <SelectItem value="ultima">Última troca</SelectItem>
+                              </SelectContent>
+                            </Select>
+                          </td>
                           <td className="py-2 pl-2 text-right">
                             <Switch
                               className={CLASSE_CHAVE}
@@ -1178,6 +1206,11 @@ function FormularioAdmin({
                   </tbody>
                 </table>
               </div>
+              <p className="text-xs text-muted-foreground">
+                <strong>Troca preferida</strong> é só um pedido: o computador tenta respeitar, mas
+                sem mudar os minutos de ninguém e sem quebrar as outras regras. Quem joga o jogo
+                todo, ou só tem uma escala possível, pode não ser atendido.
+              </p>
               <div className="space-y-4 rounded-xl border bg-raised p-4">
                 <label className="flex items-start gap-3 text-sm">
                   <Switch

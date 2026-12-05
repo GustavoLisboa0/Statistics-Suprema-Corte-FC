@@ -163,6 +163,8 @@ export type RegraJogador = {
   nao_sai?: boolean;
   grupo_fixo?: boolean;
   funcao?: Funcao;
+  /** Preferência (não obrigação) de quando é substituído; não muda o tempo de ninguém. */
+  troca_pref?: "primeira" | "intervalo" | "ultima";
 };
 
 export type Restricao = {

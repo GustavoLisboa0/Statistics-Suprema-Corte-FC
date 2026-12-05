@@ -110,6 +110,8 @@ NIVEL_MAX = 5
 NIVEL_PADRAO = (5, 3, 2)
 PESO_NIVEL = 3.0  # custo de cada nível abaixo de 5 (precisa vencer a "estabilidade" de quem já está em campo)
 
+PREFERENCIAS_DE_TROCA = ("primeira", "intervalo", "ultima")
+
 _PROIBIDO = 1_000_000  # custo de um encaixe impossível no húngaro
 _OBRIGATORIO = -1_000  # custo (bônus) de quem tem que estar em campo
 
@@ -359,6 +361,12 @@ class _Jogador:
         self.minutos_max: Optional[int] = regra.get("minutos_max")
         self.so_segundo_tempo: bool = bool(regra.get("so_segundo_tempo"))
         self.comeca: Optional[str] = regra.get("comeca")  # "titular" | "reserva"
+        # Preferência (não obrigação) de QUANDO ele é substituído: na "primeira"
+        # troca, no "intervalo" ou na "ultima" troca. Só vale se o tempo dele
+        # (e de todos) continuar igual — veja `_ajustar_momento_das_trocas`.
+        self.troca_pref: Optional[str] = (
+            regra.get("troca_pref") if regra.get("troca_pref") in PREFERENCIAS_DE_TROCA else None
+        )
         self.grupo_fixo: bool = bool(regra.get("grupo_fixo"))
         self.nao_sai: bool = bool(regra.get("nao_sai")) or self.grupo_fixo
         # Quem está no grupo fixo começa em campo, a menos que o usuário
@@ -789,6 +797,7 @@ def _nota(
             continue
         iguais.append(minutos)
     diferenca = (max(iguais) - min(iguais)) if iguais else 0
+    desvio = _desvio_do_resultado(resultado, regras_finais)
     if qualidade:
         janela = resultado["duracao"] / max(len(resultado["janelas"]), 1)
         total = 0.0
@@ -799,9 +808,10 @@ def _nota(
             round(diferenca / janela),
             -round(total, 2),
             len(resultado["ajustes_de_posicao"]),
+            desvio,
             len(resultado["trocas"]),
         )
-    return (diferenca, len(resultado["ajustes_de_posicao"]), len(resultado["trocas"]))
+    return (diferenca, len(resultado["ajustes_de_posicao"]), desvio, len(resultado["trocas"]))
 
 
 def _gerar_uma(
@@ -917,6 +927,13 @@ def _gerar_uma(
         else 0,
         slots_por_janela=slots_por_janela,
         prefs=prefs,
+    )
+    # Fase 3: respeita (se der) quando cada um prefere ser substituído, trocando
+    # só "quem faz qual escala de entradas e saídas" entre jogadores com o MESMO
+    # tempo — ninguém ganha nem perde minuto.
+    campos = _ajustar_momento_das_trocas(
+        campos, linha, janelas, duracao, trocas_por_vez, slots_por_janela,
+        pesos, 300.0 if qualidade else 0.0, prefs,
     )
 
     historico: list[dict] = []
@@ -1231,6 +1248,123 @@ def _melhorar(
         else:
             sem_melhora += 1
     return [[por_id[jid] for jid in sorted(ids)] for ids in campos]
+
+
+def _momento_alvo(pref: str, inicios: list[int], duracao: int) -> int:
+    """Início (em minutos) da troca que o jogador prefere: 1ª, do intervalo ou a última."""
+    if len(inicios) < 2:
+        return 0
+    trocas = inicios[1:]  # início de cada janela depois da primeira
+    if pref == "primeira":
+        return trocas[0]
+    if pref == "ultima":
+        return trocas[-1]
+    return min(trocas, key=lambda m: abs(m - duracao / 2))  # intervalo
+
+
+def _desvio_de_um(pref: str, presente: list[bool], inicios: list[int], duracao: int) -> int:
+    """Soma, em minutos, da distância entre cada entrada/saída dele e o momento preferido."""
+    alvo = _momento_alvo(pref, inicios, duracao)
+    return sum(
+        abs(inicios[i] - alvo) for i in range(1, len(presente)) if presente[i] != presente[i - 1]
+    )
+
+
+def _desvio_do_resultado(resultado: dict, regras_finais: dict) -> int:
+    """Quão longe do preferido ficaram as trocas de todos que escolheram um momento."""
+    janelas = resultado["janelas"]
+    inicios = [j["inicio"] for j in janelas]
+    total = 0
+    for jid, regra in regras_finais.items():
+        pref = regra.get("troca_pref")
+        if pref not in PREFERENCIAS_DE_TROCA:
+            continue
+        presente = [jid in j["lugares"].values() for j in janelas]
+        total += _desvio_de_um(pref, presente, inicios, resultado["duracao"])
+    return total
+
+
+def _ajustar_momento_das_trocas(
+    campos: list[list[_Jogador]],
+    linha: list[_Jogador],
+    janelas: list[tuple[int, int]],
+    duracao: int,
+    max_trocas: int,
+    slots_por_janela: list[tuple[str, ...]],
+    pesos_janela: Optional[list[float]],
+    k_qualidade: float,
+    prefs: Optional[_Preferencias],
+) -> list[list[_Jogador]]:
+    """
+    Preferência de momento da troca (1ª, intervalo ou última). Nunca é
+    obrigatória: só troca de lugar, no tempo, dois jogadores que jogam EXATAMENTE
+    o mesmo número de minutos (a "escala" de entradas e saídas de um passa para
+    o outro), e só se o plano continuar valendo todas as regras e a tática/
+    composição não piorar. Assim ninguém ganha nem perde minuto.
+    """
+    quer = [j for j in linha if j.troca_pref]
+    if not quer or len(janelas) < 2:
+        return campos
+    por_id = {j.id: j for j in linha}
+    plano = [{j.id for j in c} for c in campos]
+    inicios = [ini for ini, _ in janelas]
+    tamanho = [fim - ini for ini, fim in janelas]
+
+    def desvio(p: list[set[str]]) -> int:
+        return sum(
+            _desvio_de_um(j.troca_pref, [j.id in s for s in p], inicios, duracao) for j in quer
+        )
+
+    def extra(p: list[set[str]]) -> float:
+        """Tática e composição (menor = melhor), igual à busca anterior."""
+        total = 0.0
+        if k_qualidade and pesos_janela:
+            total -= k_qualidade * sum(
+                t * w * sum(por_id[j].qmax for j in ids)
+                for ids, t, w in zip(p, tamanho, pesos_janela)
+            )
+        if prefs:
+            total += sum(
+                3.0 * t * prefs.custo_conjunto([por_id[j] for j in ids], slots)
+                for ids, t, slots in zip(p, tamanho, slots_por_janela)
+            )
+        return total
+
+    atual, base_extra = desvio(plano), extra(plano)
+    for _ in range(20):
+        if atual <= 0:
+            break
+        minutos = {
+            jid: sum(t for ids, t in zip(plano, tamanho) if jid in ids) for jid in por_id
+        }
+        melhor: Optional[tuple[int, list[set[str]]]] = None
+        for a, b in combinations(sorted(por_id), 2):
+            if minutos[a] != minutos[b]:
+                continue
+            if not (por_id[a].troca_pref or por_id[b].troca_pref):
+                continue
+            novo = []
+            mudou = False
+            for ids in plano:
+                if (a in ids) != (b in ids):
+                    ids = (ids - {a}) | {b} if a in ids else (ids - {b}) | {a}
+                    mudou = True
+                novo.append(ids)
+            if not mudou:
+                continue
+            d = desvio(novo)
+            if d >= atual or (melhor and d >= melhor[0]):
+                continue
+            if not _plano_valido(novo, por_id, janelas, duracao, max_trocas, slots_por_janela):
+                continue
+            if extra(novo) > base_extra + 1e-6:
+                continue
+            melhor = (d, novo)
+        if not melhor:
+            break
+        atual, plano = melhor
+        base_extra = extra(plano)
+    return [[por_id[jid] for jid in sorted(ids)] for ids in plano]
 
 
 def _nome(jogadores: list[dict], jogador_id: str) -> Optional[str]:

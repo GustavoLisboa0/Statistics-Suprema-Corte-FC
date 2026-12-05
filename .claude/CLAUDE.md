@@ -4,7 +4,7 @@ Arquivo de memória entre sessões. Registra permissões concedidas, decisões
 tomadas, features entregues e erros já diagnosticados (com a solução), para
 não repetir investigação.
 
-Última atualização: 2026-12-05
+Última atualização: 2026-12-05 (5.14)
 
 > **Manutenção obrigatória (instrução do usuário, 2026-08-07):** este arquivo
 > deve ser atualizado sempre que houver algo que caiba nas seções abaixo —
@@ -1321,6 +1321,29 @@ nível. Só admin vê (diálogo de atributos, seção "Prioridade por posição"
 - Testes novos: `test_escalacao.py` (níveis, caso Caio/Wagner, prioridade
   decide) e `test_escalacao_api.py` (salvar/validar, só admin).
 - Rodar testes fora do Windows: venv no scratchpad + `LOCAL_DB=1 python -m pytest tests`.
+
+## 5.14 Escalador: preferência de momento da troca por jogador (2026-12-05, `updates-breno`)
+
+Pedido do usuário: nas regras por jogador, poder pedir **quando** ele é
+substituído (primeira troca, intervalo, última troca; "começar fora" já
+existia). **É preferência, nunca obrigação, e não pode mexer no tempo.**
+- Regra nova `troca_pref` (`primeira` | `intervalo` | `ultima`) em
+  `RegraJogador` (API) e na coluna **"Troca preferida"** da tabela de regras
+  em `escalacao.tsx`. Sem migração (as regras viajam no corpo do `gerar`).
+- Solver: `_ajustar_momento_das_trocas()` roda **depois** de `_melhorar` em
+  `_gerar_uma`. Só troca a "escala de entradas e saídas" entre dois jogadores
+  com **exatamente os mesmos minutos**, aceitando se o desvio ao momento alvo
+  cai, o plano continua válido (`_plano_valido`: regras obrigatórias,
+  encaixe nas posições, máx. de trocas por vez) e tática/composição não
+  piora. Ninguém ganha nem perde minuto. O desvio também entra em `_nota`
+  (depois de diferença de minutos e ajustes de posição) para escolher entre
+  as tentativas.
+- Limite natural: só reorganiza a estrutura de trocas que o solver já montou.
+  Quem joga o jogo todo (ex.: único volante) ou cuja posição só tem uma escala
+  possível pode não ser atendido; nesse caso nada quebra.
+- "Intervalo" = a troca mais próxima de `duracao/2`.
+- Testes: `test_escalacao.py` (3 novos, elenco real do time) e
+  `test_escalacao_api.py` (aceita/recusa valor inválido). 133 testes ok.
 
 ## 6. Pendências e pontos em aberto
 

@@ -52,6 +52,8 @@ class RegraJogador(BaseModel):
     nao_sai: bool = False  # "não sai" depois que entra
     grupo_fixo: bool = False  # grupo que não roda: começa e fica o jogo todo
     funcao: Optional[FuncaoLinha] = None
+    # Preferência (não obrigação) de quando ele é substituído; não muda o tempo de ninguém.
+    troca_pref: Optional[Literal["primeira", "intervalo", "ultima"]] = None
 
 
 class Restricao(BaseModel):

@@ -273,3 +273,65 @@ def test_prioridade_maior_decide_quem_joga_na_posicao():
     lugares = r["janelas"][0]["lugares"]
     quem = {n: lugar[:3] for lugar, n in lugares.items()}
     assert quem["A"] == "ZAG" and quem["B"] == "VOL"
+
+
+# ---------------------------------------------------------------------------
+# Preferência de quando o jogador é substituído (não obrigatória, sem mexer no tempo)
+# ---------------------------------------------------------------------------
+ELENCO_TIME = [
+    ("Diego", ["goleiro"]),
+    ("Caio", ["zagueiro"]),
+    ("Wagner", ["zagueiro"]),
+    ("Alex", ["zagueiro"]),
+    ("Thiago", ["lateral_direito"]),
+    ("Breno", ["lateral_esquerdo"]),
+    ("Biel", ["volante"]),
+    ("Tiago", ["volante"]),
+    ("Liboni", ["meia"]),
+    ("Helan", ["meia"]),
+    ("Matheus", ["meia"]),
+    ("Jose", ["atacante"]),
+    ("Gabriel", ["atacante"]),
+]
+
+
+def _viradas(r, jid):
+    """Minutos em que o jogador entra ou sai."""
+    pres = [jid in j["lugares"].values() for j in r["janelas"]]
+    return [r["janelas"][i]["inicio"] for i in range(1, len(pres)) if pres[i] != pres[i - 1]]
+
+
+def test_preferencia_de_troca_primeira_e_ultima_sem_mudar_os_minutos():
+    from escalacao import _diferenca_minutos, gerar_automatico
+
+    js = jogadores(ELENCO_TIME)
+    base = gerar_automatico(js, "Diego", duracao=90, semente=1)
+    inicios = [j["inicio"] for j in base["janelas"]]
+    primeira, ultima = inicios[1], inicios[-1]
+    for pref, alvo in (("primeira", primeira), ("ultima", ultima)):
+        r = gerar_automatico(
+            js, "Diego", duracao=90, semente=1, regras={"Caio": {"troca_pref": pref}}
+        )
+        assert _viradas(r, "Caio") == [alvo], (pref, _viradas(r, "Caio"))
+        # tempo igual: a diferença de minutos entre os jogadores não piora
+        assert _diferenca_minutos(r, {}, []) <= _diferenca_minutos(base, {}, [])
+        assert r["minutos"]["Caio"] == base["minutos"]["Caio"]
+
+
+def test_preferencia_de_troca_e_so_preferencia():
+    # Os dois volantes são os únicos do elenco: jogam o jogo todo e não têm como
+    # "ser substituídos". A preferência não pode dar erro nem mudar nada.
+    js = jogadores(ELENCO_TIME)
+    r = gerar_escalacao(js, "Diego", duracao=90, semente=1, regras={"Biel": {"troca_pref": "ultima"}})
+    assert _viradas(r, "Biel") == []
+    assert r["minutos"]["Biel"] == 90
+
+
+def test_preferencia_de_troca_nao_passa_por_cima_de_regra_obrigatoria():
+    from escalacao import gerar_automatico
+
+    js = jogadores(ELENCO_TIME)
+    regras = {"Caio": {"troca_pref": "primeira", "comeca": "reserva"}}
+    r = gerar_automatico(js, "Diego", duracao=90, semente=1, regras=regras)
+    # "começa reserva" (obrigatório) vence: ele não está na 1ª janela.
+    assert "Caio" not in r["janelas"][0]["lugares"].values()
