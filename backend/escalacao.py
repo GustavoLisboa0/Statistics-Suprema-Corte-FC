@@ -111,6 +111,8 @@ POSICAO_LADO: dict[str, str] = {
 # Quanto custa pôr no lado errado quem só joga de um lado (ex.: só lateral direito).
 # Maior que trocar de lugar (1) somado a ocupar vaga alheia (5), para o lado vencer a estabilidade.
 CUSTO_LADO = 8.0
+# Quem joga dos dois lados prefere o da posição principal dele (ex.: Breno, esquerdo primeiro).
+CUSTO_LADO_PRINCIPAL = 6.0
 
 
 def lado_do_lugar(lugar: str, slots: tuple[str, ...]) -> Optional[str]:
@@ -419,12 +421,19 @@ class _Jogador:
         # (ex.: só lateral direito -> "D"). Posição sem lado (zagueiro, meia...) ou os
         # dois lados deixam o jogador livre.
         lados: dict[str, set] = {}
+        principal: dict[str, str] = {}
         for pos in dados.get("posicoes", []) or []:
             funcao_pos = POSICAO_PARA_FUNCAO.get(pos)
             if funcao_pos:
                 lados.setdefault(funcao_pos, set()).add(POSICAO_LADO.get(pos))
+                if POSICAO_LADO.get(pos):
+                    principal.setdefault(funcao_pos, POSICAO_LADO[pos])
         self.lado: dict[str, Optional[str]] = {
             f: (next(iter(v)) if len(v) == 1 else None) for f, v in lados.items()
+        }
+        # Dos dois lados (e nenhuma posição sem lado na função): prefere o principal.
+        self.lado_principal: dict[str, str] = {
+            f: principal[f] for f, v in lados.items() if None not in v and len(v) == 2
         }
         self.chave = tuple(sorted(self.funcoes))  # para o cache de encaixe
         # Qualidade por função (V2, só com tática): {"ZAG": 0.6, ...}
@@ -449,9 +458,14 @@ class _Jogador:
 
     def custo_lado(self, lugar: str, slots: tuple[str, ...]) -> float:
         """Custo de jogar em `lugar` do lado oposto ao da posição dele."""
-        meu = self.lado.get(lugar[:3])
         alvo = lado_do_lugar(lugar, slots)
-        return CUSTO_LADO if meu and alvo and meu != alvo else 0.0
+        if not alvo:
+            return 0.0
+        meu = self.lado.get(lugar[:3])
+        if meu:
+            return CUSTO_LADO if meu != alvo else 0.0
+        pref = self.lado_principal.get(lugar[:3])
+        return CUSTO_LADO_PRINCIPAL if pref and pref != alvo else 0.0
 
     def disponivel(self, janela: tuple[int, int], duracao: int, indice: int) -> bool:
         inicio, fim = janela

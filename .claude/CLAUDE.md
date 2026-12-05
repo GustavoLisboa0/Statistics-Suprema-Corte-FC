@@ -1373,7 +1373,9 @@ olhava o lado** do jogador ao escolher entre `LAT1` e `LAT2`: era desempate arbi
 mesmo lado) e `custo_lado()` somado em `_atribuir_lugares` e `_escolher_titulares`.
 `CUSTO_LADO = 8` (precisa vencer estabilidade 1 + vaga alheia 5; com 4 ainda errava em
 2 de 30 sementes). `_conflitos_de_lado()` evita juntar em campo dois "só direito".
-Quem tem posição sem lado (zagueiro, meia...) ou os dois lados fica livre. Não há mudança
+Quem tem posição sem lado (zagueiro, meia...) fica livre; quem joga dos dois lados (ex.: Breno,
+esquerdo primeiro) prefere o lado da posição principal (`CUSTO_LADO_PRINCIPAL = 6`, mais fraco),
+então só vai ao outro lado quando precisa cobrir (ex.: Thiago descansando). Não há mudança
 no frontend nem no banco. Testes: 3 novos; `test_composicao_de_atributo_nos_volantes`
 teve a folga baixada de 10 para 5 (o sorteio mudou). 144 testes ok.
 
