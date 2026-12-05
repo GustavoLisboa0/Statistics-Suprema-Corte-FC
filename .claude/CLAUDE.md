@@ -4,7 +4,7 @@ Arquivo de memória entre sessões. Registra permissões concedidas, decisões
 tomadas, features entregues e erros já diagnosticados (com a solução), para
 não repetir investigação.
 
-Última atualização: 2026-12-05 (5.15)
+Última atualização: 2026-12-05 (5.16)
 
 > **Manutenção obrigatória (instrução do usuário, 2026-08-07):** este arquivo
 > deve ser atualizado sempre que houver algo que caiba nas seções abaixo —
@@ -1361,6 +1361,21 @@ existia). **É preferência, nunca obrigação, e não pode mexer no tempo.**
   lugares, não minutos nem entradas/saídas, não grava até salvar) e pedir "substituir
   este jogador em tal momento" (regera com override da regra; avisa se não deu para atender).
 - Testes: 141 ok (rodar com venv fora do repo e `LOCAL_DB=1`).
+
+## 5.16 Escalador: lado do campo espelhado (2026-12-05, `updates-breno`)
+
+**Bug relatado (com PDF):** lateral direito saía na esquerda do campinho e o esquerdo
+na direita (campo no sistema e nos PDFs). **Causa:** o desenho estava certo (goleiro
+embaixo, `LAT1`/`MEI1`/`ATA1` = esquerda, `LAT2`... = direita), mas o solver **não
+olhava o lado** do jogador ao escolher entre `LAT1` e `LAT2`: era desempate arbitrário.
+**Correção (`escalacao.py`):** `POSICAO_LADO` (esquerdo/direito de lateral, meia e ponta),
+`lado_do_lugar()`, `_Jogador.lado` (só quando TODAS as posições dele na função são do
+mesmo lado) e `custo_lado()` somado em `_atribuir_lugares` e `_escolher_titulares`.
+`CUSTO_LADO = 8` (precisa vencer estabilidade 1 + vaga alheia 5; com 4 ainda errava em
+2 de 30 sementes). `_conflitos_de_lado()` evita juntar em campo dois "só direito".
+Quem tem posição sem lado (zagueiro, meia...) ou os dois lados fica livre. Não há mudança
+no frontend nem no banco. Testes: 3 novos; `test_composicao_de_atributo_nos_volantes`
+teve a folga baixada de 10 para 5 (o sorteio mudou). 144 testes ok.
 
 ## 6. Pendências e pontos em aberto
 
