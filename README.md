@@ -7,29 +7,55 @@ Micro-sistema para registro de estatísticas de partidas do Suprema Corte FC (fu
 ```
 Statistics-Suprema-Corte-FC/
 ├── backend/
-│   ├── main.py              # App FastAPI
-│   ├── database.py          # Conexão com Supabase
-│   ├── models.py            # Schemas Pydantic
+│   ├── main.py              # App FastAPI (CORS, GZip, medição, routers)
+│   ├── database.py          # Conexão com Supabase (ou banco local com LOCAL_DB=1)
+│   ├── models.py            # Schemas Pydantic e regras puras (rateio, punição, lesão...)
+│   ├── auth.py              # Login, sessão e papéis (editor / visualizador)
+│   ├── medicao.py           # Duração por rota: log + cabeçalho Server-Timing
+│   ├── clima.py             # Previsão/clima real do jogo (Open-Meteo)
+│   ├── escalacao.py         # Escalador automático (funções puras)
+│   ├── tatica.py            # Tática, estratégia e análise do escalador
+│   ├── local_db.py          # Banco local SQLite que imita o supabase-py
+│   ├── local_auth.py        # Login local (contas de teste, sem Supabase)
+│   ├── seed_local.py        # Dados de teste para o banco local
+│   ├── seed_elenco.py       # Banco local com o elenco do time
 │   ├── routers/
-│   │   ├── jogadores.py     # CRUD de jogadores
-│   │   ├── partidas.py      # CRUD de partidas
-│   │   └── estatisticas.py  # CRUD + endpoints do dashboard
+│   │   ├── auth.py          # /auth: login, cadastro, refresh, me
+│   │   ├── jogadores.py     # CRUD de jogadores + /jogadores/meu
+│   │   ├── partidas.py      # CRUD de partidas + clima
+│   │   ├── estatisticas.py  # CRUD + endpoints do dashboard
+│   │   ├── presenca.py      # Presença, lista de espera e pagamento
+│   │   ├── punicoes.py      # Punições (só administrador)
+│   │   ├── lesoes.py        # Lesões (visíveis a todos)
+│   │   ├── escalacao.py     # Escalação de cada partida
+│   │   └── atributos.py     # Atributos, táticas, jogadas ensaiadas, adversários
+│   ├── scripts/
+│   │   └── bench_escalacao.py  # Benchmark do escalador
+│   ├── tests/               # pytest (rodar com LOCAL_DB=1)
 │   ├── requirements.txt
-│   └── .env.example
+│   ├── requirements-dev.txt
+│   └── env.example          # Variáveis de ambiente (copie para .env)
 ├── database/
-│   ├── schema.sql
-│   └── migration_001_status_partidas.sql
+│   ├── schema.sql           # Referência consolidada do banco (ver comentário no topo)
+│   └── migration_*.sql      # Migrações, rodadas à mão no SQL Editor do Supabase
+├── docs/
+│   └── decisoes-para-o-time.md
 ├── frontend/
 │   ├── src/
-│   │   ├── routes/           # páginas: dashboard (index), jogadores, partidas
+│   │   ├── routes/           # páginas: dashboard (index), jogadores, partidas,
+│   │   │                     # escalacao, meu-jogador, login, cadastro
 │   │   ├── components/       # UI (shadcn/ui em components/ui)
 │   │   ├── lib/
 │   │   │   ├── api.ts         # cliente HTTP para o backend
-│   │   │   └── football.ts    # dados + tradução de campos PT <-> EN
+│   │   │   ├── auth.ts        # sessão e renovação do login
+│   │   │   ├── football.ts    # dados + tradução de campos PT <-> EN
+│   │   │   └── escalacao.ts   # dados da escalação (+ PDFs em *Pdf.ts)
 │   │   ├── router.tsx
 │   │   └── start.ts
 │   ├── vite.config.ts
 │   └── package.json
+├── render.yaml              # Deploy do backend na Render
+├── rodar-no-computador.bat  # Sobe backend e frontend locais (Windows, sem Supabase)
 └── README.md
 ```
 
@@ -63,8 +89,17 @@ npm run dev
 ```
 
 Abra o endereço que o `npm run dev` mostrar (normalmente `http://localhost:3000`).
-Logins de teste criados pelo `seed_local.py`:
+Logins de teste criados pelo `seed_local.py` (só existem no banco local):
 
+| Papel | Email | Senha |
+|-------|-------|-------|
+| Administrador (`editor`) | `admin@suprema.com` | `admin123` |
+| Usuário comum (`visualizador`) | `jogador@suprema.com` | `jogador123` |
+
+No Windows, `rodar-no-computador.bat` (na raiz) sobe backend e frontend
+sozinho. Na primeira vez ele carrega o `seed_elenco.py` (elenco de exemplo,
+não o `seed_local.py`), com os mesmos logins; ali o usuário comum ainda não
+tem jogador vinculado.
 
 Para rodar os testes do backend: `cd backend; $env:LOCAL_DB=1; pytest`.
 O arquivo `backend/env.example` mostra as variáveis de ambiente possíveis.
@@ -171,13 +206,19 @@ python -m venv venv
 source venv/bin/activate      # Windows: venv\Scripts\activate
 pip install -r requirements.txt
 
-cp .env.example .env          # depois edite com SUPABASE_URL e SUPABASE_KEY
+cp env.example .env           # depois edite com SUPABASE_URL e SUPABASE_KEY
 
 uvicorn main:app --reload
 ```
 
 A API sobe em `http://127.0.0.1:8000`. Documentação interativa automática em
 `http://127.0.0.1:8000/docs`.
+
+**Em produção (Render, `render.yaml`):** o Uvicorn sobe com `--no-access-log`.
+No lugar do log de acesso, `backend/medicao.py` grava uma linha por
+requisição (molde da rota, status e duração, sem ids, query string nem token)
+e devolve o cabeçalho `Server-Timing`. Para desligar a medição, defina
+`MEDICAO_ATIVA=0` nas variáveis de ambiente do serviço.
 
 ### 3. Endpoints principais
 
@@ -200,39 +241,48 @@ A API sobe em `http://127.0.0.1:8000`. Documentação interativa automática em
 ```bash
 cd frontend
 npm install
-cp .env.example .env    # ajuste VITE_API_BASE_URL se o backend não estiver em 127.0.0.1:8000
+cp env.example .env     # ajuste VITE_API_BASE_URL se o backend não estiver em 127.0.0.1:8000
 npm run dev
 ```
+
+O `frontend/env.example` lista as variáveis `VITE_*`. Os valores reais (chave
+PIX, link do grupo de WhatsApp, Instagram) ficam só no `.env` local, que não
+é versionado, e nas variáveis de ambiente do projeto na Vercel.
 
 Acesse `http://localhost:3000`. Com o backend rodando em paralelo
 (`http://127.0.0.1:8000`), o app já carrega jogadores, partidas e o dashboard.
 
 ### 5. Autenticação (editor / visualizador)
 
-O app tem login obrigatório, com dois papéis: **editor** (cria/edita/exclui)
-e **visualizador** (só lê). Não existe cadastro público — as contas são
-criadas manualmente por você.
+O app tem login obrigatório, com dois papéis: **editor** (aparece na tela como
+"Administrador": cria, edita e exclui) e **visualizador** ("Usuário": lê, confirma
+a própria presença e edita o próprio jogador).
 
-**a) Rode a migração:**
-`database/migration_003_perfis_login.sql` no SQL Editor do Supabase (cria a
-tabela `perfis` e o gatilho que atribui `visualizador` por padrão a toda
-conta nova).
+**Cadastro aberto (tela `/cadastro`):** qualquer pessoa cria a conta com nome,
+telefone, email e senha. Toda conta nova entra como `visualizador`.
 
-**b) Crie as duas contas:**
-No painel do Supabase → **Authentication → Users → Add user**, crie duas
-contas com email/senha (ex: `editor@time.com` e `visualizador@time.com`).
-Anote o UUID de cada uma (aparece na lista de usuários).
+- Se já existe um jogador cadastrado pelo administrador, ainda sem conta, com
+  o **mesmo email ou telefone**, a conta é vinculada a ele na hora.
+- Depois do cadastro (e do login, se a conta ainda não tem jogador), a pessoa
+  vai para **`/meu-jogador`**: revisa o jogador vinculado ou cria o próprio do
+  zero, com nome e telefone do cadastro já preenchidos.
+- Se o projeto do Supabase exigir confirmação de email, a tela avisa e o
+  login só funciona depois de confirmar.
 
-**c) Promova uma delas a editor:**
-No SQL Editor:
+**a) Rode a migração:** a tabela `perfis` (papel de cada conta) e o gatilho
+que dá `visualizador` a toda conta nova estão em `database/schema.sql`. Num
+banco novo, o `schema.sql` já cria tudo; num banco antigo, rode as
+`migration_*.sql` que faltarem.
+
+**b) Promova quem administra a editor:** depois que a pessoa criar a conta
+pelo `/cadastro`, pegue o UUID dela em **Authentication → Users** e rode no
+SQL Editor:
 ```sql
 update perfis set papel = 'editor' where id = 'COLE-O-UUID-AQUI';
 ```
-A outra conta já fica como `visualizador` por padrão — não precisa fazer nada.
 
-**d) Pronto:** abra o frontend, faça login com qualquer uma das duas contas.
-A de papel `editor` vê os botões de criar/editar/excluir; a `visualizador`
-só navega e lê os dados.
+**c) Pronto:** o `editor` vê os botões de criar/editar/excluir; o
+`visualizador` navega, confirma presença e cuida do próprio cadastro.
 
 ## Roadmap
 

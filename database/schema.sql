@@ -1,10 +1,51 @@
 -- =========================================================
--- Schema: Statistics Suprema Corte FC
--- Execute este script no SQL Editor do seu projeto Supabase
+-- Schema: Statistics Suprema Corte FC — REFERÊNCIA CONSOLIDADA
+--
+-- Este arquivo descreve o banco como ele deve estar hoje: o schema original
+-- somado às migrações de `database/` (004 a 015) e ao que o código usa
+-- (`backend/models.py`, `backend/local_db.py`, `backend/auth.py`).
+--
+-- O banco real (Supabase) NÃO é criado por este arquivo: ele é migrado à mão,
+-- rodando cada `migration_*.sql` no SQL Editor. As migrações 001 a 003 nunca
+-- foram versionadas; o que elas fizeram (posicoes em array, local/mando de
+-- partida, tabela perfis) foi reconstruído aqui a partir do código.
+-- Onde o banco real pode ser diferente, há um comentário
+-- "-- conferir no banco real".
+--
+-- Serve para criar um banco NOVO do zero (rodar tudo no SQL Editor) e como
+-- documentação. É idempotente: rodar duas vezes não quebra nem duplica nada.
 -- =========================================================
 
 -- Extensão necessária para gerar UUIDs
 create extension if not exists "pgcrypto";
+
+-- =========================================================
+-- Tabela: perfis (papel de cada conta do Supabase Auth)
+-- Valores internos: 'editor' (tela: "Administrador") e 'visualizador'
+-- (tela: "Usuário"). Toda conta nova entra como 'visualizador' pelo gatilho
+-- abaixo; promover a editor é um UPDATE manual (ver README).
+-- =========================================================
+create table if not exists perfis (
+    id          uuid primary key references auth.users(id) on delete cascade,  -- conferir no banco real (FK e on delete)
+    papel       text not null default 'visualizador'
+                    check (papel in ('editor', 'visualizador')),               -- conferir no banco real (nome do check)
+    created_at  timestamptz not null default now()                             -- conferir no banco real
+);
+
+-- Cria o perfil 'visualizador' de toda conta nova.
+-- conferir no banco real: nome da função/gatilho criados pela migração 003.
+create or replace function criar_perfil_padrao()
+returns trigger as $$
+begin
+    insert into perfis (id) values (new.id) on conflict (id) do nothing;
+    return new;
+end;
+$$ language plpgsql security definer set search_path = public;
+
+drop trigger if exists trg_criar_perfil_padrao on auth.users;
+create trigger trg_criar_perfil_padrao
+    after insert on auth.users
+    for each row execute function criar_perfil_padrao();
 
 -- =========================================================
 -- Tabela: jogadores
@@ -13,24 +54,43 @@ create table if not exists jogadores (
     id              uuid primary key default gen_random_uuid(),
     nome            text not null,
     apelido         text,
+    -- Nullable de propósito: jogadores antigos não têm. A obrigatoriedade
+    -- ao cadastrar é da API (JogadorCreate), nunca do banco (CLAUDE.md 4.1).
     telefone        text,
-    posicao         text not null check (posicao in ('goleiro', 'zagueiro', 'lateral', 'meio', 'atacante')),
+    -- Dado que casa a conta do Supabase Auth com o jogador (migração 004).
+    email           text,
+    -- Posições do jogador; a primeira é a principal. Máximo de 3 na API.
+    -- Valores: os 13 de `Posicao` em backend/models.py.
+    posicoes        text[] not null default '{}'                               -- conferir no banco real (text[] x jsonb, default e check)
+                        check (posicoes <@ array[
+                            'goleiro', 'lateral_direito', 'lateral_esquerdo', 'zagueiro',
+                            'volante', 'meia', 'meia_esquerda', 'meia_direita',
+                            'meia_atacante', 'atacante', 'ponta_esquerda', 'ponta_direita',
+                            'centro_avante'
+                        ]::text[]),
     numero_camisa   integer,
     data_nascimento date,
     ativo           boolean not null default true,
+    -- Vínculo com a conta, gravado na primeira vez que email/telefone casam.
+    perfil_id       uuid,
     created_at      timestamptz not null default now()
 );
 
--- Migração para bancos já existentes (a tabela real diverge deste script,
--- veja nota no topo do arquivo). A coluna fica opcional no banco de
--- propósito: jogadores cadastrados antes deste campo existir continuam
--- com telefone nulo até serem editados. A obrigatoriedade ao cadastrar
--- um jogador novo é garantida pela API, não por uma constraint aqui.
-alter table jogadores add column if not exists telefone text;
-alter table jogadores alter column telefone drop not null;
+-- Um perfil só pode estar amarrado a um jogador, e vice-versa (migração 004).
+create unique index if not exists idx_jogadores_perfil
+    on jogadores (perfil_id)
+    where perfil_id is not null;
 
--- Posição em que cada jogador atuou por partida (nullable pelo mesmo motivo).
-alter table estatisticas_partida add column if not exists posicao text;
+-- Email é comparado sem diferenciar maiúsculas (migração 004).
+create unique index if not exists idx_jogadores_email
+    on jogadores (lower(email))
+    where email is not null;
+
+-- Número da camisa único entre jogadores ativos (migração 005). A API checa
+-- antes e devolve mensagem amigável; o índice é a rede contra corrida.
+create unique index if not exists idx_jogadores_numero_camisa_ativo
+    on jogadores (numero_camisa)
+    where ativo = true and numero_camisa is not null;
 
 -- =========================================================
 -- Tabela: partidas
@@ -38,13 +98,29 @@ alter table estatisticas_partida add column if not exists posicao text;
 create table if not exists partidas (
     id                      uuid primary key default gen_random_uuid(),
     data                    date not null,
+    -- Obrigatório só para partida nova (PartidaCreate); antigas não têm (migração 008).
+    horario                 time,
     adversario              text not null,
-    local                   text not null check (local in ('casa', 'fora')),
-    status                  text not null default 'agendada' check (status in ('agendada', 'realizada', 'cancelada')),
+    local                   text not null
+                                check (local in ('trieste', 'iguacu', 'outro')),   -- conferir no banco real (valores e check)
+    -- Nome do campo quando local = 'outro'.
+    local_detalhe           text,                                                   -- conferir no banco real
+    mando                   text not null default 'mandante'
+                                check (mando in ('mandante', 'visitante')),        -- conferir no banco real
+    status                  text not null default 'agendada'
+                                check (status in ('agendada', 'realizada', 'cancelada')),
     placar_suprema          integer not null default 0,
     placar_adversario       integer not null default 0,
     campeonato_ou_amistoso  text,
     observacoes             text,
+    -- Vagas de linha (goleiros fora da conta); null = sem limite. A API aceita 10 a 20.
+    vagas_linha             integer,
+    -- Custo do jogo, valores cheios. Rateio em custo_do_time() (backend/models.py).
+    valor_quadra            numeric(10, 2),
+    valor_arbitragem        numeric(10, 2),
+    valor_goleiro           numeric(10, 2),
+    -- Retorno da Open-Meteo (previsão ou clima real), lido/gravado como bloco (migração 008).
+    clima                   jsonb,
     created_at              timestamptz not null default now()
 );
 
@@ -83,7 +159,187 @@ create index if not exists idx_estatisticas_jogador on estatisticas_partida (jog
 create index if not exists idx_estatisticas_partida on estatisticas_partida (partida_id);
 
 -- =========================================================
+-- Tabela: presenca (migração 004)
+-- Uma linha por jogador por partida. 'espera' existe porque o limite de
+-- vagas_linha põe quem chegou depois na fila, e o editor promove.
+-- =========================================================
+create table if not exists presenca (
+    id                uuid primary key default gen_random_uuid(),
+    partida_id        uuid not null references partidas(id) on delete cascade,
+    jogador_id        uuid not null references jogadores(id) on delete cascade,
+
+    status            text not null check (status in ('confirmado', 'espera', 'ausente')),
+    posicao           text,
+    termos_aceitos    boolean not null default false,
+    status_pagamento  text not null default 'pendente'
+                        check (status_pagamento in ('pendente', 'pago')),
+
+    created_at        timestamptz not null default now(),
+    updated_at        timestamptz not null default now(),
+
+    -- Permite o UPSERT: reconfirmar sobrescreve em vez de duplicar.
+    unique (partida_id, jogador_id),
+
+    -- Quem vai jogar (ou está na fila) precisa ter aceitado os termos.
+    constraint presenca_termos_quando_vai
+        check (status = 'ausente' or termos_aceitos)
+);
+
+create index if not exists idx_presenca_partida on presenca (partida_id);
+create index if not exists idx_presenca_jogador on presenca (jogador_id);
+
+-- Mantém updated_at em dia a cada alteração (ordem de chegada na fila).
+create or replace function set_updated_at()
+returns trigger as $$
+begin
+    new.updated_at = now();
+    return new;
+end;
+$$ language plpgsql;
+
+drop trigger if exists trg_presenca_updated_at on presenca;
+create trigger trg_presenca_updated_at
+    before update on presenca
+    for each row execute function set_updated_at();
+
+-- =========================================================
+-- Tabela: punicoes (migração 006) — só administrador
+-- "Ativa" nunca é gravado: é calculado por punicao_ativa() (backend/models.py).
+-- =========================================================
+create table if not exists punicoes (
+    id                uuid primary key default gen_random_uuid(),
+    jogador_id        uuid not null references jogadores(id) on delete cascade,
+
+    motivo            text not null,
+    tipo              text not null check (tipo in ('dias', 'jogos')),
+
+    -- Exatamente um dos dois é preenchido, de acordo com `tipo` (a API valida).
+    termina_em        date,
+    jogos_totais      integer,
+    jogos_cumpridos   integer not null default 0,
+
+    criado_por        uuid,
+    criado_em         timestamptz not null default now()
+);
+
+create index if not exists idx_punicoes_jogador on punicoes (jogador_id);
+
+-- =========================================================
+-- Tabela: lesoes (migração 007) — autoatendimento, visível a todos
+-- "Ativa" nunca é gravado: é calculado por lesao_ativa() (backend/models.py).
+-- =========================================================
+create table if not exists lesoes (
+    id            uuid primary key default gen_random_uuid(),
+    jogador_id    uuid not null references jogadores(id) on delete cascade,
+
+    motivo        text not null,
+    tipo          text not null check (tipo in ('proximo_jogo', 'data')),
+
+    -- Exatamente um dos dois é preenchido, de acordo com `tipo` (a API valida).
+    termina_em    date,
+    -- Travada no registro: a próxima partida "agendada" naquele momento.
+    partida_id    uuid references partidas(id) on delete set null,
+
+    criado_em     timestamptz not null default now()
+);
+
+create index if not exists idx_lesoes_jogador on lesoes (jogador_id);
+
+-- =========================================================
+-- Tabela: escalacoes (migração 009)
+-- Uma escalação salva por partida; config e resultado em jsonb.
+-- =========================================================
+create table if not exists escalacoes (
+    id            uuid primary key default gen_random_uuid(),
+    partida_id    uuid not null references partidas(id) on delete cascade,
+
+    formacao      text not null default '4-4-2',
+    config        jsonb not null default '{}'::jsonb,
+    resultado     jsonb not null default '{}'::jsonb,
+
+    criado_por    uuid,
+    created_at    timestamptz not null default now()
+);
+
+create unique index if not exists idx_escalacoes_partida on escalacoes (partida_id);
+
+-- =========================================================
+-- Tabelas internas do administrador (migrações 010 a 015)
+-- Só a API (service role) mexe nelas; nada disso vai para usuário comum nem PDF.
+-- =========================================================
+
+-- Atributos de 1 a 100, características, prioridade por posição e
+-- preferência de troca de cada jogador.
+create table if not exists atributos_jogador (
+    jogador_id       uuid primary key references jogadores(id) on delete cascade,
+    pace             integer check (pace between 1 and 100),
+    fisico           integer check (fisico between 1 and 100),
+    defesa           integer check (defesa between 1 and 100),
+    finalizacao      integer check (finalizacao between 1 and 100),
+    passe            integer check (passe between 1 and 100),
+    visao            integer check (visao between 1 and 100),
+    nota             text,
+    -- Lista de textos, ex.: ["canhoto", "marcador"] (migração 011).
+    caracteristicas  jsonb not null default '[]'::jsonb,
+    -- {posicao: nivel 1-5}; sem valor usa a ordem do cadastro (migração 014).
+    prioridades      jsonb not null default '{}'::jsonb,
+    -- Quando prefere ser substituído e quanto isso pesa (migração 015).
+    troca_pref       text check (troca_pref in
+                         ('comeca_fora', 'primeira', 'antes_intervalo',
+                          'intervalo', 'depois_intervalo', 'ultima')),
+    peso_pref        integer check (peso_pref between 1 and 5),
+    updated_at       timestamptz not null default now()
+);
+
+-- Nota interna do time para a escalação de uma partida.
+create table if not exists escalacao_notas (
+    partida_id   uuid primary key references partidas(id) on delete cascade,
+    texto        text not null default '',
+    updated_at   timestamptz not null default now()
+);
+
+-- Perfil de cada adversário (para a contra-estratégia).
+create table if not exists adversarios (
+    id           uuid primary key default gen_random_uuid(),
+    nome         text not null,
+    ataque       integer check (ataque between 1 and 10),
+    meio         integer check (meio between 1 and 10),
+    defesa       integer check (defesa between 1 and 10),
+    estilo       text check (estilo in ('equilibrado','retranca','ataque','posse','contra_ataque')),
+    observacoes  text,
+    created_at   timestamptz not null default now()
+);
+create unique index if not exists idx_adversarios_nome on adversarios (lower(nome));
+
+-- Quadro tático (só orientação; não muda a escalação) (migração 012).
+create table if not exists taticas (
+    id          uuid primary key default gen_random_uuid(),
+    nome        text not null,
+    descricao   text,
+    plano       jsonb not null default '{}'::jsonb,
+    created_at  timestamptz not null default now()
+);
+
+-- Jogadas ensaiadas (escanteio, falta, saída de bola...) (migração 013).
+create table if not exists jogadas_ensaiadas (
+    id          uuid primary key default gen_random_uuid(),
+    nome        text not null,
+    descricao   text,
+    situacao    text not null default 'outra',
+    plano       jsonb not null default '{}'::jsonb,
+    created_at  timestamptz not null default now()
+);
+
+-- Segurança: só a API (service role) mexe nestas tabelas.
+alter table atributos_jogador enable row level security;
+alter table escalacao_notas   enable row level security;
+alter table adversarios       enable row level security;
+alter table taticas           enable row level security;
+alter table jogadas_ensaiadas enable row level security;
+
+-- =========================================================
 -- Views auxiliares para o dashboard
+-- (espelhadas em Python por backend/local_db.py para o banco local)
 -- =========================================================
 
 -- Ranking de artilheiros

@@ -73,10 +73,14 @@ tentar contornar.
 
 ### Banco (`database/schema.sql`)
 
-- `schema.sql` **está desatualizado** em relação ao banco real: define
-  `posicao` (singular, 5 valores), mas o sistema usa `posicoes` (array, 13
-  valores). O banco real foi migrado à mão. Tratar o arquivo como referência
-  parcial, nunca como verdade.
+- `schema.sql` é a **referência consolidada** do banco desde 2026-12-09
+  (F10): soma as migrations 004–015 e o que o código usa (`posicoes`, array
+  com 13 valores). As migrations 001–003 nunca foram versionadas. Por isso
+  as partes que dependem delas (`perfis`, `jogadores.posicoes`,
+  `partidas.local`/`mando`) foram reconstruídas do código e estão marcadas
+  com `-- conferir no banco real`. O banco real continua sendo migrado à mão
+  pelas `migration_*.sql` no SQL Editor. Não rodar o `schema.sql` inteiro
+  num banco existente.
 - Coluna `telefone text` (nullable de propósito — ver seção 4.1).
 
 SQL já aplicado pelo usuário (nenhuma migração pendente em 2026-08-07):
@@ -150,9 +154,14 @@ dourados claros de série de gráfico (`--chart-3`/`--chart-4`, hue 88) não
 são "o dourado", são variações pra diferenciar séries. O roxo `#6410c9` dos
 desenhos de campo continua fixo (não foi pedido).
 
-Os arquivos de escalação vieram commitados com CRLF — `eslint` acusa
-milhares de `Delete ␍` neles. Pré-existente, não é efeito de edição;
-normalizar só se o usuário pedir (mexe no arquivo inteiro).
+No índice do git todos os arquivos de `frontend/src` estão em LF
+(`git ls-files --eol`: `i/lf`). Nesta máquina, `core.autocrlf=true` faz a
+cópia de trabalho sair em CRLF (`w/crlf`), e por isso o `eslint` acusa
+milhares de `Delete ␍`. Não é defeito do repositório nem efeito de edição.
+Para checar sem esse ruído, rodar o eslint com `--rule '{"prettier/prettier":
+["error", {"endOfLine": "auto"}]}'` (ver I9 em `docs/decisoes-para-o-time.md`).
+(Corrigido em 2026-12-09, F9: antes dizia que os arquivos tinham sido
+commitados com CRLF.)
 
 O tema claro (`:root`) segue branco com roxo/dourado.
 Como tudo consome os tokens, mexer neles repagina o app inteiro; evitar cor
@@ -1715,6 +1724,19 @@ para o próximo item. Nenhum agente faz commit ou push.
   - Os testes de tática, de característica e de lado do campo ficaram como
     estavam: acelerar enfraqueceria o que eles provam.
   - Medir sempre com a suíte rodando sozinha.
+- **F7–F10 (2026-12-09), documentação:**
+  - README: autenticação com o cadastro aberto (5.2), árvore do projeto
+    atualizada, `env.example` no back e no front, logins do seed,
+    `--no-access-log`/`MEDICAO_ATIVA`.
+  - `frontend/env.example` (novo): as 7 `VITE_*`, sem valores reais. O nome
+    é sem ponto porque o `.gitignore` ignora `**/.env.example`.
+  - `database/schema.sql`: virou a referência consolidada (seção 3, Banco).
+  - Seção 3 corrigida: o "Delete ␍" vem do `core.autocrlf`, não de arquivo
+    commitado com CRLF.
+  - `backend/database.py`: só o texto da mensagem (`env.example`).
+  - O QA reprovou uma vez: a CLAUDE.md ainda chamava o schema de
+    desatualizado, e o README apontava para um `frontend/.env.example`
+    inexistente.
 
 ## 6. Pendências e pontos em aberto
 
@@ -1749,7 +1771,10 @@ para o próximo item. Nenhum agente faz commit ou push.
   recarregar, e a busca automática do clima real ao marcar como realizada.
   Fica para o usuário validar.
 - Jogadores antigos estão com `telefone = null`; só preenche ao editar cada um.
-- `database/schema.sql` continua divergente do banco real (`posicao` vs `posicoes`).
+- `database/schema.sql` (F10, 2026-12-09): conferir no banco real as partes
+  marcadas `-- conferir no banco real` (`perfis`, `jogadores.posicoes`,
+  `partidas.local`/`mando`), que vieram das migrations 001–003, nunca
+  versionadas.
 - Ordenação das partidas: o usuário só validou o caso de jogos futuros. A
   regra para jogos passados (mais recente primeiro) foi decisão minha,
   comunicada e não contestada.
