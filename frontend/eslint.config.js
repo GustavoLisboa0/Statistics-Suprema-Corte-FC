@@ -36,5 +36,15 @@ export default tseslint.config(
       "@typescript-eslint/no-unused-vars": "off",
     },
   },
+  {
+    // Componentes do shadcn/ui exportam, por padrão, variantes e hooks junto do
+    // componente (buttonVariants, badgeVariants, useFormField...). Separar isso
+    // mudaria imports do app inteiro, e o fast refresh nesses arquivos quase
+    // não importa (raramente são editados). Só aqui; o resto segue com a regra.
+    files: ["src/components/ui/**/*.{ts,tsx}"],
+    rules: {
+      "react-refresh/only-export-components": "off",
+    },
+  },
   eslintPluginPrettier,
 );

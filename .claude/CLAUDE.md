@@ -1737,6 +1737,10 @@ para o próximo item. Nenhum agente faz commit ou push.
   - O QA reprovou uma vez: a CLAUDE.md ainda chamava o schema de
     desatualizado, e o README apontava para um `frontend/.env.example`
     inexistente.
+- **F13 (2026-12-09):** `frontend/eslint.config.js` desliga
+  `react-refresh/only-export-components` só em `src/components/ui/**` (o
+  shadcn exporta variantes junto do componente). O eslint do front inteiro
+  agora sai com 0 erros e 0 avisos, ignorando o fim de linha.
 
 ## 6. Pendências e pontos em aberto
 
