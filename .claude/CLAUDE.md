@@ -1766,6 +1766,9 @@ para o próximo item. Nenhum agente faz commit ou push.
     lotar.
   - Testes: `tests/test_presenca_vagas.py` (11), incluindo confirmações
     concorrentes.
+- **F14 (2026-12-09, decisão do usuário):** saíram o `recharts` e o
+  `components/ui/chart.tsx`, que nenhuma tela usava. Gráfico novo terá que
+  reinstalar (o chart do shadcn usa recharts).
 
 ## 6. Pendências e pontos em aberto
 
