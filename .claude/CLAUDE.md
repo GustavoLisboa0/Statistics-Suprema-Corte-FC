@@ -1682,6 +1682,22 @@ para o próximo item. Nenhum agente faz commit ou push.
       presenças dentro de diálogos);
     - como o `login.tsx` trata um 503 no `fetchMeuJogador` depois de
       entrar.
+- **F4/F5 (2026-12-09):** o PATCH de partida e o de estatística agora usam
+  `model_dump(exclude_unset=True)`.
+  - Campo ausente não muda; `null` explícito limpa um campo opcional
+    (horário, observações, `local_detalhe`, vagas, valores, `posicao`,
+    `defesas`, `gols_sofridos`).
+  - `null` em campo obrigatório dá **422** (`_recusar_nulo_em_obrigatorio`
+    em `models.py`). Os obrigatórios são os campos que o modelo de leitura
+    exige (4.1); por isso o placar só pode ser zerado, nunca apagado.
+  - `horario: null` apaga também o `clima` e não busca de novo.
+  - Efeito visível: editar uma partida com local diferente de "outro" apaga
+    o `local_detalhe` antigo.
+  - O front não precisou mudar: ele só manda `null` em campo já vazio ou
+    apagado pela pessoa, e os placares saem com `?? 0`.
+  - Testes: `tests/test_patch_nulos.py` (22).
+  - Ainda não conferido no Supabase real; pelo schema, as colunas são
+    nullable.
 
 ## 6. Pendências e pontos em aberto
 

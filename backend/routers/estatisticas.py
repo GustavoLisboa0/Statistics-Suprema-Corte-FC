@@ -43,7 +43,9 @@ def atualizar_estatistica(
     estatistica: EstatisticaUpdate,
     usuario: dict = Depends(exige_editor),
 ):
-    payload = {k: v for k, v in estatistica.model_dump(mode="json").items() if v is not None}
+    # Só o que veio no corpo: campo ausente não muda, null explícito limpa
+    # (ex.: posicao). Obrigatório com null já foi barrado no modelo (422).
+    payload = estatistica.model_dump(mode="json", exclude_unset=True)
     if not payload:
         raise HTTPException(status_code=400, detail="Nenhum campo para atualizar")
 

@@ -3,7 +3,7 @@ from decimal import Decimal
 from typing import Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 Posicao = Literal[
     "goleiro",
@@ -96,6 +96,19 @@ def numero_camisa_disponivel(
     )
 
 
+def _recusar_nulo_em_obrigatorio(modelo: BaseModel, obrigatorios: tuple[str, ...]):
+    """
+    Nos modelos de PATCH, "campo não enviado" não muda nada e "campo enviado
+    como null" limpa o valor. Mas os campos que não podem ser nulos no banco
+    (nem no modelo de leitura, ver 4.1 do CLAUDE.md) não podem ser limpos:
+    null explícito neles vira 422.
+    """
+    nulos = [c for c in obrigatorios if c in modelo.model_fields_set and getattr(modelo, c) is None]
+    if nulos:
+        raise ValueError(f"Campo obrigatório não pode ser nulo: {', '.join(nulos)}")
+    return modelo
+
+
 # ---------------------------------------------------------------------------
 # Partidas
 # ---------------------------------------------------------------------------
@@ -144,6 +157,13 @@ class PartidaUpdate(BaseModel):
     valor_arbitragem: Optional[Decimal] = Field(default=None, ge=0)
     valor_goleiro: Optional[Decimal] = Field(default=None, ge=0)
     horario: Optional[time] = None
+
+    @model_validator(mode="after")
+    def _obrigatorios_nao_nulos(self):
+        return _recusar_nulo_em_obrigatorio(
+            self,
+            ("data", "adversario", "local", "mando", "status", "placar_suprema", "placar_adversario"),
+        )
 
 
 class Clima(BaseModel):
@@ -218,6 +238,13 @@ class EstatisticaUpdate(BaseModel):
     titular: Optional[bool] = None
     defesas: Optional[int] = None
     gols_sofridos: Optional[int] = None
+
+    @model_validator(mode="after")
+    def _obrigatorios_nao_nulos(self):
+        return _recusar_nulo_em_obrigatorio(
+            self,
+            ("gols", "assistencias", "cartoes_amarelos", "cartoes_vermelhos", "minutos_jogados", "titular"),
+        )
 
 
 class Estatistica(EstatisticaBase):

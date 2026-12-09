@@ -80,7 +80,10 @@ def criar_partida(partida: PartidaCreate, usuario: dict = Depends(exige_editor))
 def atualizar_partida(
     partida_id: UUID, partida: PartidaUpdate, usuario: dict = Depends(exige_editor)
 ):
-    payload = {k: v for k, v in partida.model_dump(mode="json").items() if v is not None}
+    # Só o que veio no corpo: campo ausente não muda, null explícito limpa
+    # (horário, observações, valores...). Obrigatório com null já foi barrado
+    # no modelo (422).
+    payload = partida.model_dump(mode="json", exclude_unset=True)
     if not payload:
         raise HTTPException(status_code=400, detail="Nenhum campo para atualizar")
 
@@ -104,8 +107,12 @@ def atualizar_partida(
     # (que era só uma estimativa de antes do jogo acontecer). Sem nenhuma
     # dessas duas razões, não há por quê bater na API à toa (placar,
     # observações etc. não afetam o clima).
+    # `horario: null` explícito apaga o horário: sem horário não há o que
+    # buscar, e o clima salvo era do horário antigo, então sai junto.
     data_final = payload.get("data", estado_atual.get("data"))
     horario_final = payload.get("horario", estado_atual.get("horario"))
+    if "horario" in payload and payload["horario"] is None:
+        payload["clima"] = None
     if ("data" in payload or "horario" in payload or vira_realizada) and data_final and horario_final:
         clima = buscar_clima(date.fromisoformat(data_final), time.fromisoformat(horario_final))
         if clima:
