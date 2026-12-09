@@ -4,7 +4,7 @@ Arquivo de memória entre sessões. Registra permissões concedidas, decisões
 tomadas, features entregues e erros já diagnosticados (com a solução), para
 não repetir investigação.
 
-Última atualização: 2026-12-05 (5.16)
+Última atualização: 2026-12-09 (5.17)
 
 > **Manutenção obrigatória (instrução do usuário, 2026-08-07):** este arquivo
 > deve ser atualizado sempre que houver algo que caiba nas seções abaixo —
@@ -1379,11 +1379,24 @@ então só vai ao outro lado quando precisa cobrir (ex.: Thiago descansando). N�
 no frontend nem no banco. Testes: 3 novos; `test_composicao_de_atributo_nos_volantes`
 teve a folga baixada de 10 para 5 (o sorteio mudou). 144 testes ok.
 
+## 5.17 `updates-breno` integrada na `main` (2026-12-09)
+
+A pedido do usuário, a `main` do GitHub foi avançada (fast-forward, sem merge
+nem force) de `3a6ab58` para `31f69de`, o topo da `updates-breno`: traz as
+seções 5.12–5.16 (goleiro isento, prioridade por posição, preferência de
+troca, lado do campo, `.bat` local). Os commits de performance de 2026-11-12
+(5.11) já estavam dentro da `updates-breno`, então nada ficou pendente na
+`main` local. **Lição:** antes de dizer que commit "não subiu", checar com
+`git merge-base --is-ancestor` contra a branch de destino já atualizada.
+Se a Vercel faz deploy automático da `main`, ele dispara com esse push.
+
 ## 6. Pendências e pontos em aberto
 
-- **Performance (5.11):** mudanças feitas na branch `main` local, **não
-  commitadas** (esperando o usuário pedir). Falta medir em produção (Render
-  + Supabase de verdade): os números acima são do banco local.
+- **Performance (5.11):** commitada e já na `main` do GitHub (commits
+  `c360289`, `e534a77`, `0d0e422`, `b5be178`, `544c987`). Falta medir em
+  produção (Render + Supabase de verdade): os números acima são do banco local.
+- **Migrações 014 e 015** (prioridade por posição, preferência de troca):
+  conferir com o usuário se já foram rodadas no Supabase (ver 5.13 e 5.14).
 
 - **Redesign (5.10):** commitado em 6 commits por tela (`bac521f` tema e
   barra de topo, `e930ab3` dashboard, `29b81e2` partidas, `bf07be8` elenco,
