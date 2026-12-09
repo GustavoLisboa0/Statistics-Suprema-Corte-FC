@@ -282,6 +282,22 @@ class PresencaConfirmarEditor(BaseModel):
     posicao: Posicao
 
 
+def status_com_vagas(
+    status: str, posicao: Optional[str], vagas: Optional[int], confirmados_de_linha: int
+) -> str:
+    """
+    Status final de uma presença, respeitando `partidas.vagas_linha`.
+
+    Quem confirma com as vagas de linha lotadas vai para a lista de espera.
+    Goleiro não ocupa vaga, e vagas nula ou 0 quer dizer sem limite.
+    `confirmados_de_linha` não deve contar o próprio jogador.
+    A mesma regra está na função `gravar_presenca` do banco (migração 017).
+    """
+    if status == "confirmado" and posicao != "goleiro" and vagas and confirmados_de_linha >= vagas:
+        return "espera"
+    return status
+
+
 class PresencaUpdatePagamento(BaseModel):
     status_pagamento: StatusPagamento
 

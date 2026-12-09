@@ -1,3 +1,4 @@
+import logging
 import re
 from uuid import UUID
 
@@ -15,6 +16,7 @@ from models import (
     PresencaUpdateStatus,
     lesao_que_bloqueia,
     punicao_que_bloqueia,
+    status_com_vagas,
 )
 
 router = APIRouter(prefix="/partidas", tags=["Presença"])
@@ -25,6 +27,11 @@ TABLE_PARTIDAS = "partidas"
 TABLE_ESTATISTICAS = "estatisticas_partida"
 TABLE_PUNICOES = "punicoes"
 TABLE_LESOES = "lesoes"
+
+logger = logging.getLogger(__name__)
+
+# Códigos de "a função não existe": PostgREST (cache de schema) e Postgres.
+_FUNCAO_INEXISTENTE = {"PGRST202", "42883"}
 
 
 def _so_digitos(valor: str | None) -> str:
@@ -148,6 +155,55 @@ def _confirmados_de_linha(partida_id: UUID, ignorar_jogador: str | None = None) 
     )
 
 
+def _gravar_presenca(
+    partida: dict, jogador_id: str, status: str, posicao: str | None, termos_aceitos: bool
+) -> dict:
+    """
+    Grava a presença decidindo confirmado/espera pelas vagas de linha.
+
+    Contar os confirmados, decidir e gravar acontece numa transação só, na
+    função `gravar_presenca` do banco (migração 017), que trava a linha da
+    partida: duas confirmações ao mesmo tempo não passam do limite.
+
+    Sem a função (migração 017 ainda não rodada), registra um aviso e faz
+    como antes: conta, decide e grava em passos separados, sem trava.
+    """
+    try:
+        dados = supabase.rpc(
+            "gravar_presenca",
+            {
+                "p_partida_id": str(partida["id"]),
+                "p_jogador_id": str(jogador_id),
+                "p_status": status,
+                "p_posicao": posicao,
+                "p_termos_aceitos": termos_aceitos,
+            },
+        ).execute().data
+        return dados[0] if isinstance(dados, list) else dados
+    except Exception as erro:  # noqa: BLE001 — só a função ausente cai no modo antigo
+        if getattr(erro, "code", None) not in _FUNCAO_INEXISTENTE:
+            raise
+        logger.warning(
+            "Função gravar_presenca não encontrada (a migration_017 já rodou?); "
+            "gravando a presença sem trava."
+        )
+
+    status = status_com_vagas(
+        status,
+        posicao,
+        partida.get("vagas_linha"),
+        _confirmados_de_linha(partida["id"], ignorar_jogador=str(jogador_id)),
+    )
+    payload = {
+        "partida_id": str(partida["id"]),
+        "jogador_id": str(jogador_id),
+        "status": status,
+        "posicao": posicao,
+        "termos_aceitos": termos_aceitos,
+    }
+    return supabase.table(TABLE).upsert(payload, on_conflict="partida_id,jogador_id").execute().data[0]
+
+
 # ---------------------------------------------------------------------------
 # Presença
 # ---------------------------------------------------------------------------
@@ -201,26 +257,14 @@ def confirmar_presenca(
             detail="Essa posição não está cadastrada no seu perfil de jogador",
         )
 
-    status = presenca.status
-
     # Lotou as vagas de linha? Entra na fila. Goleiro não ocupa vaga.
-    vagas = partida.get("vagas_linha")
-    if status == "confirmado" and presenca.posicao != "goleiro" and vagas:
-        if _confirmados_de_linha(partida_id, ignorar_jogador=jogador["id"]) >= vagas:
-            status = "espera"
-
-    payload = {
-        "partida_id": str(partida_id),
-        "jogador_id": jogador["id"],
-        "status": status,
-        "posicao": presenca.posicao if vai_jogar else None,
-        "termos_aceitos": presenca.termos_aceitos,
-    }
-
-    resposta = (
-        supabase.table(TABLE).upsert(payload, on_conflict="partida_id,jogador_id").execute()
+    return _gravar_presenca(
+        partida,
+        jogador["id"],
+        presenca.status,
+        presenca.posicao if vai_jogar else None,
+        presenca.termos_aceitos,
     )
-    return resposta.data[0]
 
 
 # ---------------------------------------------------------------------------
@@ -247,21 +291,8 @@ def confirmar_presenca_editor(
             detail="Essa posição não está cadastrada no perfil do jogador",
         )
 
-    status = "confirmado"
-    vagas = partida.get("vagas_linha")
-    if dados.posicao != "goleiro" and vagas:
-        if _confirmados_de_linha(partida_id, ignorar_jogador=str(jogador_id)) >= vagas:
-            status = "espera"
-
-    payload = {
-        "partida_id": str(partida_id),
-        "jogador_id": str(jogador_id),
-        "status": status,
-        "posicao": dados.posicao,
-        "termos_aceitos": True,
-    }
-    resposta = supabase.table(TABLE).upsert(payload, on_conflict="partida_id,jogador_id").execute()
-    return resposta.data[0]
+    # Sempre tenta confirmar; lotou as vagas de linha, vai para a espera.
+    return _gravar_presenca(partida, str(jogador_id), "confirmado", dados.posicao, True)
 
 
 @router.patch("/{partida_id}/presenca/{jogador_id}/pagamento", response_model=Presenca)

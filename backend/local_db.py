@@ -381,11 +381,61 @@ class _Consulta:
         return _resultado(apagadas)
 
 
+class _Rpc:
+    def __init__(self, nome: str, params: dict):
+        self._nome, self._params = nome, params
+
+    def execute(self):
+        funcao = _FUNCOES.get(self._nome)
+        if funcao is None:
+            # Mesmo código do PostgREST para função inexistente.
+            from postgrest.exceptions import APIError
+
+            raise APIError({"code": "PGRST202", "message": f"Could not find the function {self._nome}"})
+        with _lock:
+            return _resultado(funcao(**self._params))
+
+
+def _rpc_gravar_presenca(
+    p_partida_id: str, p_jogador_id: str, p_status: str, p_posicao: str | None, p_termos_aceitos: bool
+) -> list[dict]:
+    """
+    Equivalente local da função `gravar_presenca` (database/migration_017).
+    Roda inteira sob o `_lock` do processo, que faz o papel do
+    `select ... for update` do Postgres: contar, decidir e gravar é atômico.
+    """
+    import models  # aqui dentro: local_db não depende de models para o resto
+
+    partida = _Consulta("partidas").select("vagas_linha").eq("id", p_partida_id).execute().data
+    vagas = partida[0].get("vagas_linha") if partida else None
+    confirmados = _Consulta("presenca").select("*").eq("partida_id", p_partida_id).eq(
+        "status", "confirmado"
+    ).execute().data
+    de_linha = sum(
+        1 for c in confirmados if c.get("posicao") != "goleiro" and c["jogador_id"] != p_jogador_id
+    )
+    payload = {
+        "partida_id": p_partida_id,
+        "jogador_id": p_jogador_id,
+        "status": models.status_com_vagas(p_status, p_posicao, vagas, de_linha),
+        "posicao": p_posicao,
+        "termos_aceitos": p_termos_aceitos,
+    }
+    return _Consulta("presenca").upsert(payload, on_conflict="partida_id,jogador_id").execute().data
+
+
+# Funções do banco que o backend chama por RPC.
+_FUNCOES: dict[str, Callable[..., list[dict]]] = {"gravar_presenca": _rpc_gravar_presenca}
+
+
 class LocalClient:
     """Faz o papel do `supabase` em database.py quando LOCAL_DB=1."""
 
     def table(self, nome: str) -> _Consulta:
         return _Consulta(nome)
+
+    def rpc(self, nome: str, params: dict | None = None) -> _Rpc:
+        return _Rpc(nome, params or {})
 
 
 def criar_cliente() -> LocalClient:

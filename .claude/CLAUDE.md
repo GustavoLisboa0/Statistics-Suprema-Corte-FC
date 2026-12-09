@@ -1753,6 +1753,19 @@ para o próximo item. Nenhum agente faz commit ou push.
     num `try`: sem a coluna, loga um aviso e segue como antes.
   - Migration 016 (pendente; ver seção 6). Testes:
     `tests/test_punicoes_desconto.py` (6).
+- **F1 (2026-12-09):** confirmar presença agora conta as vagas de linha e
+  grava numa operação só.
+  - Isso passa pela função Postgres `gravar_presenca` (RPC, migration 017).
+    Ela trava a partida com `select ... for update`, conta os confirmados de
+    linha (goleiro fora, o próprio jogador fora) e decide entre `confirmado`
+    e `espera`.
+  - Sem a função, a confirmação cai no comportamento antigo, com aviso no
+    log.
+  - As regras de hoje continuam: punição/lesão bloqueiam antes, "não vou" é
+    sempre livre, e o editor confirmando em nome de alguém cai na espera se
+    lotar.
+  - Testes: `tests/test_presenca_vagas.py` (11), incluindo confirmações
+    concorrentes.
 
 ## 6. Pendências e pontos em aberto
 
@@ -1766,6 +1779,12 @@ para o próximo item. Nenhum agente faz commit ou push.
   - O código já no `main` funciona sem ela: sem a coluna, loga um aviso e
     desconta como antes.
   - A proteção contra desconto duplo só vale depois que ela rodar.
+  - Atualizar este item quando o usuário confirmar.
+- **Migração 017 PENDENTE** (`database/migration_017_gravar_presenca.sql`,
+  F1, 2026-12-09): cria a função `gravar_presenca`. Rodar no SQL Editor do
+  Supabase.
+  - Sem ela, a confirmação de presença funciona como antes, sem a trava das
+    vagas, e loga um aviso.
   - Atualizar este item quando o usuário confirmar.
 
 - **Sessão (5.19), decisões (5.18) e medição (5.20):** PRs #1
