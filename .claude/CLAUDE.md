@@ -4,7 +4,7 @@ Arquivo de memória entre sessões. Registra permissões concedidas, decisões
 tomadas, features entregues e erros já diagnosticados (com a solução), para
 não repetir investigação.
 
-Última atualização: 2026-12-09 (5.17, migrações 014/015 aplicadas; 5.18–5.20 das PRs #1 e #2)
+Última atualização: 2026-12-09 (5.21: fábrica de software, achados fora do escopo)
 
 > **Manutenção obrigatória (instrução do usuário, 2026-08-07):** este arquivo
 > deve ser atualizado sempre que houver algo que caiba nas seções abaixo —
@@ -1640,6 +1640,29 @@ uma linha de log e um cabeçalho `Server-Timing`. Branch
   Render não for gerenciado pelo Blueprint (`render.yaml`), o comando que
   vale é o do painel (Settings → Start Command), e aí é preciso trocar lá
   também.
+
+## 5.21 Fábrica de software e achados fora do escopo (desde 2026-12-09)
+
+**Modo de trabalho (pedido do usuário):** o Claude principal é o
+**Orquestrador**. Ele não implementa: divide o trabalho e abre sessões
+aninhadas (visíveis para o usuário) com papéis definidos em `.claude/agents/`
+(locais, não versionados):
+- `dev-backend` cuida de `backend/` e `database/`;
+- `dev-frontend` cuida de `frontend/` e deve usar a skill
+  `/frontend-design:frontend-design` em tarefa visual, se estiver instalada
+  (em 2026-12-09 não estava). O sistema de design do redesign (5.10)
+  prevalece sobre a skill;
+- `qa` só revisa e testa, e devolve APROVADO/REPROVADO.
+
+Fluxo: dev implementa → QA revisa → se REPROVADO, volta ao dev → se APROVADO,
+o Orquestrador faz a avaliação final, commita e faz push no `main`, e segue
+para o próximo item. Nenhum agente faz commit ou push.
+
+**Achados fora do escopo da auditoria (5.18), corrigidos um a um:**
+- **F6 (2026-12-09):** as telas de 404 e de erro em `__root.tsx` estão em
+  português e no padrão do redesign. Têm sobretítulo, `<h1>`, o número
+  "404" decorativo (`aria-hidden`) e o `Button` do shadcn. O comportamento
+  não mudou: voltar leva a `/`, e tentar de novo faz `invalidate` + `reset`.
 
 ## 6. Pendências e pontos em aberto
 
