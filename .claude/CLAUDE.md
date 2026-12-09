@@ -1543,6 +1543,104 @@ commitados.**
   token vencido ainda renovam cada uma por si. Registrado na auditoria (local), com
   mitigação possível via Web Locks (`navigator.locks`).
 
+## 5.20 Medição de duração por rota (item I11, 2026-11-26)
+
+Até aqui não havia nenhuma medição no servidor. Agora cada requisição gera
+uma linha de log e um cabeçalho `Server-Timing`. Branch
+`perf/medicao-rotas` (a partir do `origin/main` em `3a6ab58`, separada da
+`perf/auditoria-e-sessao`).
+
+- **`backend/medicao.py`:** middleware ASGI puro (`MedicaoMiddleware`, sem
+  `BaseHTTPMiddleware`), registrado **por último** no `main.py`, para ficar
+  por fora de CORS e GZip e medir o app inteiro.
+  - Log: uma linha por requisição no stdout, logger `medicao`, em chave=valor:
+    `metodo`, `rota` (o **molde**, ex.: `/partidas/{partida_id}/escalacao/gerar`;
+    sem rota casada vira `sem_rota`), `status`, `dur_ms` e as fases
+    (`auth_ms`, `auth_cache`, `dados_ms`, `solver_ms`). Acima de
+    `LIMITE_LENTO_MS` (2000 ms) a linha sai como `WARNING`.
+  - Exceção na rota: registra `status=500` e deixa a exceção subir como antes.
+  - Fica fora: `GET`/`HEAD /` (health check da Render, `healthCheckPath: /`)
+    e `OPTIONS` (preflight do CORS).
+  - **Nunca registra** query string, cabeçalhos, token, corpo nem dado de
+    usuário. Há teste para isso.
+  - `Server-Timing`: `app;dur=...` (total até o início da resposta) mais as
+    fases; `auth` leva `desc="cache"` ou `desc="supabase"`.
+    `Timing-Allow-Origin` é derivado da mesma lista do CORS: os dois
+    middlewares recebem o mesmo objeto `main.ORIGENS_CORS`, hoje `["*"]`.
+    Com uma lista restrita, o cabeçalho devolve a origem da requisição só se
+    ela estiver na lista. Quando o I4 restringir o CORS, o
+    `Timing-Allow-Origin` acompanha sozinho. Sem esse cabeçalho, o front,
+    que está em outra origem, não enxerga as fases pela Resource Timing.
+  - `MEDICAO_ATIVA=0` (ou `false`/`off`/`nao`) desliga tudo: sem log e sem
+    cabeçalho. O padrão é ligado.
+- **Fases:** um coletor por requisição num `ContextVar`, com
+  `with medir("nome")` e `marcar("chave", valor)`. Fora de uma requisição
+  medida, não fazem nada.
+  - `auth.py`: `usuario_atual` mede `auth` e marca `auth_cache` (1 = veio do
+    cache, 0 = foi ao Supabase). O corpo virou `_usuario_do_token`, sem
+    mudar a lógica.
+  - `routers/escalacao.py`: medido com o decorador `cronometrado`, **sem
+    mexer no corpo da rota** (o diff no arquivo são só 10 linhas
+    adicionadas). `@cronometrado("dados")` está em
+    `_carregar_partida_e_convocados`, então a fase aparece no `gerar` e também
+    no `GET .../escalacao/convocados`. As 5 funções do solver
+    (`avaliar_grupos_de_fixos`, `opcoes_de_trocas`, `gerar_automatico`,
+    `gerar_escalacao`, `sugerir_fixos`) são reembrulhadas logo depois dos
+    imports e somam na fase `solver`. Só a rota `gerar` as chama. O resto
+    fica implícito no total.
+  - O contextvar chega à threadpool dos handlers `def`: o anyio copia o
+    contexto. O teste das fases do `gerar` prova isso. Os processos filhos
+    do pool não são medidos (o tempo deles entra no `solver`).
+- **Testes:** `backend/tests/test_medicao.py` (12). Cobrem: cabeçalho,
+  molde da rota, nada de query/token/corpo no log, 404 como `sem_rota`,
+  exceção como 500, health check e OPTIONS fora, `MEDICAO_ATIVA=0`, fases do
+  `gerar`, `auth_cache` 0→1, WARNING acima do limite e
+  `Timing-Allow-Origin` acompanhando o CORS (mesma lista no `main.py`;
+  origem permitida ecoada, origem de fora sem cabeçalho).
+- **Visto no navegador (local, 2026-11-26):** "Gerar" padrão com 18
+  convocados do seed, em 4,6 s:
+  `WARNING medicao metodo=POST rota=/partidas/{partida_id}/escalacao/gerar status=200 dur_ms=4601.6 auth_ms=0.0 dados_ms=12.9 solver_ms=4566.6 auth_cache=1`.
+  O `PerformanceResourceTiming.serverTiming` da página (front na 3000, API
+  na 8000) trouxe `app`, `auth` (cache), `dados` e `solver`, porque há
+  `Timing-Allow-Origin`. O painel do DevTools em si não abre no navegador
+  embutido do agente: conferir lá na primeira medição em produção.
+
+**Como ler depois do deploy:**
+- **Logs da Render:** painel → serviço do backend → aba **Logs**. A busca
+  filtra por texto:
+  - `medicao` mostra só as linhas da medição;
+  - `rota=/partidas/{partida_id}/escalacao/gerar` mostra só o "Gerar";
+  - `WARNING medicao` mostra só as requisições acima de 2 s.
+  
+  O plano free guarda pouco histórico [hipótese: conferir a retenção no
+  painel]. Copiar as linhas que interessam logo depois do teste.
+- **O que olhar na linha:** `dur_ms` é o total. Com `auth_cache=0`, o
+  `auth_ms` é a viagem ao Supabase; com `auth_cache=1`, ~0. `dados_ms` são as
+  5 consultas da escalação; `solver_ms` é o cálculo. A conta `dur_ms − auth_ms
+  − dados_ms − solver_ms` é o resto da rota.
+  - Se o `dur_ms` do log for muito menor que o tempo visto no navegador, a
+    diferença é rede, região (I2) ou fila de requisições.
+  - Se `dados_ms` pesar, o gargalo é o banco/região; se `solver_ms` pesar,
+    é CPU (I1/P1).
+- **DevTools:** Network → a requisição → aba **Timing** → seção **Server
+  Timing**: mostra `app`, `auth`, `dados` e `solver`.
+- **Painel de métricas da Render** (aba **Metrics**): CPU e memória do
+  serviço durante um "Gerar" e um "Quem joga o jogo todo". Isso confirma o
+  fator de CPU (I1) e a memória dos filhos do pool (P2).
+- **Desligar:** variável `MEDICAO_ATIVA=0` no painel da Render
+  (Environment). A Render reinicia o serviço, mas não precisa de deploy de
+  código.
+- **Access log do Uvicorn desligado (`--no-access-log` no `startCommand` do
+  `render.yaml`, 2026-11-26, pedido do usuário):** o log de acesso padrão
+  imprimia o caminho com ids e a query string de cada requisição, e
+  duplicava a linha da medição. **Aviso ao time:** sem ele, perdemos o
+  caminho exato dos 404. Rota inexistente aparece só como `rota=sem_rota`.
+  Para depurar um 404 específico, reproduzir localmente (o `backend-local`
+  do `launch.json` não usa `--no-access-log`). [hipótese] Se o serviço na
+  Render não for gerenciado pelo Blueprint (`render.yaml`), o comando que
+  vale é o do painel (Settings → Start Command), e aí é preciso trocar lá
+  também.
+
 ## 6. Pendências e pontos em aberto
 
 - **Performance (5.11):** commitada e já na `main` do GitHub (commits
