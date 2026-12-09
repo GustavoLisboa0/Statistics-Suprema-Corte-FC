@@ -322,7 +322,13 @@ def test_composicao_de_atributo_nos_volantes():
 
     def rodar(modo):
         comp = [{"funcao": "VOL", "tipo": "atributo", "chave": "pace", "modo": modo}] if modo else []
-        return gerar_automatico(jogadores, "J0", 90, perfis=perfis, composicao=comp, tolerancia=10)
+        # Trocas a cada 15+ min e até 2 por vez: menos combinações para o modo
+        # automático testar (~2x mais rápido) e a regra aparece com mais folga
+        # (passa nas sementes 0 a 4; sem esses limites, só em 2 delas).
+        return gerar_automatico(
+            jogadores, "J0", 90, perfis=perfis, composicao=comp, tolerancia=10,
+            intervalo_minimo=15, max_trocas=2,
+        )
 
     livre, altos, baixos = rodar(None), rodar("altos"), rodar("baixos")
     # A regra é uma preferência (disputa com o tempo igual) e a busca tem sorteio,

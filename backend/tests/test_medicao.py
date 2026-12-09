@@ -135,7 +135,8 @@ def test_medicao_ativa_0_desliga_tudo(api, log, monkeypatch):
 
 def test_fases_do_gerar(api, log):
     c, pid = api["c"], api["partida"]
-    corpo = {"goleiro_id": api["goleiro"], "n_substituicoes": 5, "trocas_por_vez": 3}
+    # intervalo_minimo 15: só para o solver rodar mais rápido; o teste olha as fases.
+    corpo = {"goleiro_id": api["goleiro"], "n_substituicoes": 5, "trocas_por_vez": 3, "intervalo_minimo": 15}
     r = c.post(f"/partidas/{pid}/escalacao/gerar", json=corpo, headers=api["admin"])
     assert r.status_code == 200, r.text
 

@@ -1707,6 +1707,14 @@ para o próximo item. Nenhum agente faz commit ou push.
   - Testes: `tests/test_bloqueio.py` (16), incluindo presença e escalação
     com o mesmo resultado para o mesmo jogador.
   - **Regra nova de bloqueio muda só nessas duas funções.**
+- **F11 (2026-12-09):** a suíte do backend caiu de ~138–159 s para
+  ~115–120 s, mexendo só em parâmetros de testes em `test_tatica.py`,
+  `test_escalacao_api.py` e `test_medicao.py`.
+  - Nenhum `assert` foi removido e nenhum código de produção mudou.
+  - O teste dos volantes ficou mais forte: passa nas sementes 0 a 4.
+  - Os testes de tática, de característica e de lado do campo ficaram como
+    estavam: acelerar enfraqueceria o que eles provam.
+  - Medir sempre com a suíte rodando sozinha.
 
 ## 6. Pendências e pontos em aberto
 

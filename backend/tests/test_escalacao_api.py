@@ -228,6 +228,10 @@ def test_formacao_mudanca_composicao_e_caracteristicas(api):
         "mudancas_formacao": [{"minuto": 60, "formacao": "4-5-1"}],
         "composicao": [{"funcao": "VOL", "tipo": "atributo", "chave": "pace", "modo": "misto"}],
         "tolerancia_minutos": 10,
+        # Só para o teste ser rápido: menos combinações de troca para o
+        # automático testar. Nada abaixo depende do tempo de cada um.
+        "intervalo_minimo": 15,
+        "max_trocas_por_vez": 2,
     }
     g = c.post(f"/partidas/{pid}/escalacao/gerar", json=corpo, headers=api["admin"])
     assert g.status_code == 200, g.text
@@ -396,7 +400,8 @@ def test_gerar_aceita_preferencia_de_troca_por_jogador(api):
     base = f"/partidas/{pid}/escalacao/gerar"
     ok = c.post(
         base,
-        json={"goleiro_id": api["goleiro"], "regras": {j["id"]: {"troca_pref": "intervalo"}}},
+        # intervalo_minimo 15: só para gerar mais rápido; o teste é que a regra é aceita.
+        json={"goleiro_id": api["goleiro"], "intervalo_minimo": 15, "regras": {j["id"]: {"troca_pref": "intervalo"}}},
         headers=api["admin"],
     )
     assert ok.status_code == 200, ok.text
@@ -423,8 +428,11 @@ def test_atributos_troca_pref_e_peso_salvar_e_validar(api):
 
 def test_trocar_posicoes_pela_api(api):
     c, pid = api["c"], api["partida"]
+    # intervalo_minimo 15: só para gerar mais rápido; qualquer escalação serve.
     gerado = c.post(
-        f"/partidas/{pid}/escalacao/gerar", json={"goleiro_id": api["goleiro"]}, headers=api["admin"]
+        f"/partidas/{pid}/escalacao/gerar",
+        json={"goleiro_id": api["goleiro"], "intervalo_minimo": 15},
+        headers=api["admin"],
     ).json()["resultado"]
     assert "_desvio_troca" not in gerado  # campo interno não vaza
     lugares = gerado["janelas"][0]["lugares"]
