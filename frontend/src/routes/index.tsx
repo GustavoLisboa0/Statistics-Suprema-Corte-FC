@@ -28,6 +28,7 @@ import {
 } from "@/lib/football";
 import { ResultChip } from "@/components/ResultBadge";
 import { ConfirmarPresenca } from "@/components/ConfirmarPresenca";
+import { ErroAoCarregar } from "@/components/ErroAoCarregar";
 import { useUsuario } from "@/lib/useUsuario";
 
 export const Route = createFileRoute("/")({
@@ -159,6 +160,26 @@ function Dashboard() {
             <Skeleton key={i} className="h-40 w-full rounded-2xl" />
           ))}
         </div>
+      </div>
+    );
+  }
+
+  // Sem isso, uma busca que falhou deixava o painel inteiro com cara de time
+  // sem jogos, sem gols e sem resultados.
+  const falharam = [players, matches, stats].filter((q) => q.isError && !q.data);
+  if (falharam.length > 0) {
+    return (
+      <div className="flex flex-col gap-6">
+        <div>
+          <p className="mb-1.5 text-[13px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+            {TEAM_NAME}
+          </p>
+          <h1 className="text-3xl leading-tight">Visão geral</h1>
+        </div>
+        <ErroAoCarregar
+          mensagem="Não deu para carregar a visão geral."
+          aoTentarDeNovo={() => falharam.forEach((q) => void q.refetch())}
+        />
       </div>
     );
   }

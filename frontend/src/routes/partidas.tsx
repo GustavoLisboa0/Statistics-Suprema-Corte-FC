@@ -78,6 +78,7 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { DatePicker } from "@/components/DatePicker";
 import { NumberInput } from "@/components/NumberInput";
+import { ErroAoCarregar } from "@/components/ErroAoCarregar";
 import {
   Select,
   SelectContent,
@@ -351,7 +352,10 @@ function MatchesPage() {
   const qc = useQueryClient();
   const usuario = useUsuario();
   const podeEditar = usuario?.papel === "editor";
-  const { data, isLoading } = useQuery({ queryKey: ["matches"], queryFn: fetchMatches });
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: ["matches"],
+    queryFn: fetchMatches,
+  });
   const { data: players } = useQuery({ queryKey: ["players"], queryFn: fetchPlayers });
 
   const [status, setStatus] = useState<Filtro>("todos");
@@ -703,6 +707,11 @@ function MatchesPage() {
             <Skeleton key={i} className="h-24 w-full rounded-2xl" />
           ))}
         </div>
+      ) : isError && !data ? (
+        <ErroAoCarregar
+          mensagem="Não deu para carregar as partidas."
+          aoTentarDeNovo={() => void refetch()}
+        />
       ) : matches.length === 0 ? (
         <div className="rounded-2xl border bg-card px-5 py-10 text-center text-muted-foreground">
           {allMatches.length === 0

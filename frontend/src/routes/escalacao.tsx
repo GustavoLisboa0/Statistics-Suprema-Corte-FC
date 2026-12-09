@@ -64,6 +64,7 @@ import {
   type MudancaFormacaoForm,
 } from "@/components/EscalacaoControles";
 import { NumberInput } from "@/components/NumberInput";
+import { ErroAoCarregar } from "@/components/ErroAoCarregar";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -110,7 +111,13 @@ function EscalacaoPage() {
   const podeEditar = usuario?.papel === "editor";
   const [partidaId, setPartidaId] = useState("");
 
-  const { data: partidas, isLoading } = useQuery({ queryKey: ["matches"], queryFn: fetchMatches });
+  const {
+    data: partidas,
+    isLoading,
+    isError,
+    refetch,
+  } = useQuery({ queryKey: ["matches"], queryFn: fetchMatches });
+  const erroNasPartidas = isError && !partidas;
 
   // Jogo inicial: o próximo agendado (a lista já vem ordenada por proximidade).
   useEffect(() => {
@@ -140,7 +147,7 @@ function EscalacaoPage() {
         <div className="flex w-full items-center gap-2 sm:w-auto">
           {isLoading ? (
             <Skeleton className="h-11 w-full rounded-[10px] sm:w-72" />
-          ) : !partidas?.length ? (
+          ) : erroNasPartidas ? null : !partidas?.length ? (
             <p className="text-sm text-muted-foreground">Nenhuma partida cadastrada ainda.</p>
           ) : (
             <Select value={partidaId} onValueChange={setPartidaId}>
@@ -160,6 +167,13 @@ function EscalacaoPage() {
           {podeEditar && <AjudaSistema />}
         </div>
       </div>
+
+      {erroNasPartidas && (
+        <ErroAoCarregar
+          mensagem="Não deu para carregar os jogos."
+          aoTentarDeNovo={() => void refetch()}
+        />
+      )}
 
       {partida &&
         (podeEditar ? (
@@ -183,12 +197,26 @@ function tituloDoJogo(partida: Match) {
 // Usuário comum: só vê a escalação salva
 // ---------------------------------------------------------------------------
 function PainelVisualizacao({ partida }: { partida: Match }) {
-  const { data: salva, isLoading } = useQuery({
+  const {
+    data: salva,
+    isLoading,
+    isError,
+    refetch,
+  } = useQuery({
     queryKey: ["escalacao", partida.id],
     queryFn: () => fetchEscalacaoSalva(partida.id),
   });
 
   if (isLoading) return <Skeleton className="h-96 w-full rounded-2xl" />;
+  // `null` é "ainda não divulgada"; `undefined` com erro é falha na busca.
+  if (isError && salva === undefined) {
+    return (
+      <ErroAoCarregar
+        mensagem="Não deu para carregar a escalação deste jogo."
+        aoTentarDeNovo={() => void refetch()}
+      />
+    );
+  }
   if (!salva) {
     return (
       <div className={cn(SECAO, "flex items-center gap-3 text-sm text-muted-foreground")}>
@@ -591,14 +619,32 @@ function limparRegras(regras: Record<string, RegraJogador>, ids: Set<string>) {
 function PainelAdmin({ partida }: { partida: Match }) {
   const qc = useQueryClient();
 
-  const { data: convocadosApi, isLoading: carregandoConvocados } = useQuery({
+  const convocadosQ = useQuery({
     queryKey: ["escalacao-convocados", partida.id],
     queryFn: () => fetchConvocados(partida.id),
   });
-  const { data: salva, isLoading: carregandoSalva } = useQuery({
+  const salvaQ = useQuery({
     queryKey: ["escalacao", partida.id],
     queryFn: () => fetchEscalacaoSalva(partida.id),
   });
+  const { data: convocadosApi, isLoading: carregandoConvocados } = convocadosQ;
+  const { data: salva, isLoading: carregandoSalva } = salvaQ;
+
+  // Sem isso, falha nos convocados deixava o esqueleto girando para sempre, e
+  // falha na escalação salva parecia "jogo sem escalação" (salvar viraria criar).
+  const falhouConvocados = convocadosQ.isError && !convocadosApi;
+  const falhouSalva = salvaQ.isError && salva === undefined;
+  if (falhouConvocados || falhouSalva) {
+    return (
+      <ErroAoCarregar
+        mensagem="Não deu para carregar os dados da escalação."
+        aoTentarDeNovo={() => {
+          if (falhouConvocados) void convocadosQ.refetch();
+          if (falhouSalva) void salvaQ.refetch();
+        }}
+      />
+    );
+  }
 
   if (carregandoConvocados || carregandoSalva || !convocadosApi) {
     return <Skeleton className="h-96 w-full rounded-2xl" />;

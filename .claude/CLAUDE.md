@@ -1663,6 +1663,25 @@ para o próximo item. Nenhum agente faz commit ou push.
   português e no padrão do redesign. Têm sobretítulo, `<h1>`, o número
   "404" decorativo (`aria-hidden`) e o `Button` do shadcn. O comportamento
   não mudou: voltar leva a `/`, e tentar de novo faz `invalidate` + `reset`.
+- **F15 (2026-12-09):** uma busca que falha já não aparece como "vazio".
+  - O componente novo `components/ErroAoCarregar.tsx` mostra a mensagem e
+    um botão "Tentar de novo" (`refetch`, `role="alert"`, sem toast
+    próprio: o 503/429 continua no QueryCache do `router.tsx`).
+  - Telas com o componente: Elenco, Partidas, Escalação (lista de jogos,
+    visão do usuário e do admin), Visão geral e Meu cadastro.
+  - O erro só aparece **sem dados em cache**.
+  - O 404 de "ainda não existe" continua igual: escalação sem divulgar e
+    conta sem jogador seguem tratadas como "não existe", não como erro.
+  - Dois bugs reais corrigidos junto:
+    - em Meu cadastro, um 503 abria o formulário de **criar** jogador;
+    - na Escalação do admin, uma falha ao ler a escalação salva fazia o
+      salvar usar POST em vez de PUT.
+  - Ficaram fora, só relatados:
+    - abas de Partidas mostrando "· 0" durante o erro;
+    - buscas secundárias que falham em silêncio (lesões, estatísticas,
+      presenças dentro de diálogos);
+    - como o `login.tsx` trata um 503 no `fetchMeuJogador` depois de
+      entrar.
 
 ## 6. Pendências e pontos em aberto
 

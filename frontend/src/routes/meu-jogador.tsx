@@ -35,6 +35,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DatePicker } from "@/components/DatePicker";
 import { NumberInput } from "@/components/NumberInput";
+import { ErroAoCarregar } from "@/components/ErroAoCarregar";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
   Select,
@@ -79,7 +80,13 @@ function MeuJogadorPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const usuario = useUsuario();
-  const { data, isLoading } = useQuery({ queryKey: ["meu-jogador"], queryFn: fetchMeuJogador });
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: ["meu-jogador"],
+    queryFn: fetchMeuJogador,
+  });
+  // `null` (404) é "sem jogador ainda"; `undefined` com erro é falha na busca,
+  // que não pode cair no formulário de criação.
+  const falhouBusca = isError && data === undefined;
 
   const [form, setForm] = useState<FormState>(emptyForm);
   const [initialForm, setInitialForm] = useState<FormState>(emptyForm);
@@ -89,7 +96,7 @@ function MeuJogadorPage() {
   // formulário em branco em modo criação. Só uma vez — não sobrescrever o que
   // a pessoa já digitou se a query revalidar no meio da edição.
   useEffect(() => {
-    if (isLoading || initialized) return;
+    if (isLoading || falhouBusca || initialized) return;
     const inicial: FormState = data
       ? {
           name: data.name,
@@ -105,7 +112,7 @@ function MeuJogadorPage() {
     setForm(inicial);
     setInitialForm(inicial);
     setInitialized(true);
-  }, [isLoading, initialized, data, usuario]);
+  }, [isLoading, falhouBusca, initialized, data, usuario]);
 
   // Salvar só faz sentido depois de alguma mudança de verdade.
   const isDirty = JSON.stringify(form) !== JSON.stringify(initialForm);
@@ -213,6 +220,18 @@ function MeuJogadorPage() {
       return toast.error(`Selecione no máximo ${MAX_POSITIONS} posições`);
     save.mutate();
   };
+
+  if (falhouBusca) {
+    return (
+      <div className="mx-auto flex max-w-[880px] flex-col gap-6">
+        <h1 className="text-3xl leading-tight">Meu cadastro</h1>
+        <ErroAoCarregar
+          mensagem="Não deu para carregar o seu cadastro."
+          aoTentarDeNovo={() => void refetch()}
+        />
+      </div>
+    );
+  }
 
   if (isLoading || !initialized) {
     return (

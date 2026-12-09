@@ -54,6 +54,7 @@ import { Switch } from "@/components/ui/switch";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DatePicker } from "@/components/DatePicker";
 import { NumberInput } from "@/components/NumberInput";
+import { ErroAoCarregar } from "@/components/ErroAoCarregar";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
@@ -313,7 +314,10 @@ function PlayerCard({
 function PlayersPage() {
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const { data, isLoading } = useQuery({ queryKey: ["players"], queryFn: fetchPlayers });
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: ["players"],
+    queryFn: fetchPlayers,
+  });
   const podeEditar = useUsuario()?.papel === "editor";
   // Só precisa saber "qual card é meu" pra quem não é editor — usado pra
   // mostrar a ação de autoedição em vez do lápis/lixeira do admin.
@@ -533,6 +537,11 @@ function PlayersPage() {
             <Skeleton key={i} className="h-44 w-full rounded-2xl" />
           ))}
         </div>
+      ) : isError && !data ? (
+        <ErroAoCarregar
+          mensagem="Não deu para carregar o elenco."
+          aoTentarDeNovo={() => void refetch()}
+        />
       ) : players.length === 0 ? (
         <div className="rounded-2xl border bg-card px-5 py-10 text-center text-muted-foreground">
           {allPlayers.length === 0
