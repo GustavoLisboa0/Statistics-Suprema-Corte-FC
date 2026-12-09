@@ -419,3 +419,45 @@ def lesao_ativa(lesao: dict, status_partida_travada: Optional[str] = None) -> bo
         return termina_em >= date.today()
 
     return status_partida_travada == "agendada"
+
+
+# ---------------------------------------------------------------------------
+# Bloqueio para jogar uma partida (punição ou lesão)
+# ---------------------------------------------------------------------------
+# Regra única, usada pela confirmação de presença (routers/presenca.py) e pela
+# lista de convocados da escalação (routers/escalacao.py). Funções puras:
+# quem chama busca os dados (presença por jogador, escalação o elenco todo de
+# uma vez) e passa as listas já carregadas.
+def punicao_que_bloqueia(jogador_id: str, punicoes: list[dict]) -> Optional[dict]:
+    """
+    Primeira punição ativa do jogador, ou None.
+
+    Punição vale para qualquer partida enquanto estiver ativa (ver
+    `punicao_ativa`), sem olhar a data do jogo.
+    """
+    return next(
+        (p for p in punicoes if str(p["jogador_id"]) == str(jogador_id) and punicao_ativa(p)),
+        None,
+    )
+
+
+def lesao_que_bloqueia(jogador_id: str, partida: dict, lesoes: list[dict]) -> Optional[dict]:
+    """
+    Primeira lesão do jogador que o impede de jogar ESTA partida, ou None.
+
+    Tipo "proximo_jogo" só bloqueia a partida exata travada no registro,
+    enquanto ela ainda estiver "agendada"; não trava jogos futuros além dele.
+    Tipo "data" bloqueia qualquer partida cuja data caia dentro do prazo da
+    lesão, já que "machucado até dia X" vale para qualquer jogo nesse meio tempo.
+    """
+    for lesao in lesoes:
+        if str(lesao["jogador_id"]) != str(jogador_id):
+            continue
+        if lesao["tipo"] == "proximo_jogo":
+            if str(lesao.get("partida_id")) == str(partida["id"]) and lesao_ativa(
+                lesao, partida.get("status")
+            ):
+                return lesao
+        elif lesao_ativa(lesao) and str(lesao["termina_em"]) >= str(partida.get("data") or ""):
+            return lesao
+    return None

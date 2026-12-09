@@ -1698,6 +1698,15 @@ para o próximo item. Nenhum agente faz commit ou push.
   - Testes: `tests/test_patch_nulos.py` (22).
   - Ainda não conferido no Supabase real; pelo schema, as colunas são
     nullable.
+- **F3 (2026-12-09):** a regra de bloqueio por punição e lesão ficou num
+  lugar só: `punicao_que_bloqueia()` e `lesao_que_bloqueia()` em
+  `models.py`, usadas por `routers/presenca.py` e por `_motivo_bloqueio` de
+  `routers/escalacao.py`.
+  - As duas cópias antigas já davam o mesmo resultado.
+  - Mensagens, status HTTP e consultas ao banco não mudaram.
+  - Testes: `tests/test_bloqueio.py` (16), incluindo presença e escalação
+    com o mesmo resultado para o mesmo jogador.
+  - **Regra nova de bloqueio muda só nessas duas funções.**
 
 ## 6. Pendências e pontos em aberto
 

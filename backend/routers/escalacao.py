@@ -34,7 +34,7 @@ from escalacao import (
     trocar_posicoes,
 )
 from medicao import cronometrado
-from models import lesao_ativa, punicao_ativa
+from models import lesao_que_bloqueia, punicao_que_bloqueia
 import tatica as tt
 from routers.atributos import achar_adversario, carregar_atributos, resolver_tatica
 
@@ -160,17 +160,11 @@ def _partida_ou_404(partida_id: UUID) -> dict:
 
 
 def _motivo_bloqueio(jogador_id: str, partida: dict, punicoes: list, lesoes: list) -> str | None:
-    """Mesmas regras de routers/presenca.py, mas com dados já carregados."""
-    if any(p["jogador_id"] == jogador_id and punicao_ativa(p) for p in punicoes):
+    """Mesma regra da confirmação de presença (models.py), com dados já carregados."""
+    if punicao_que_bloqueia(jogador_id, punicoes):
         return "punição ativa"
-    for lesao in (l for l in lesoes if l["jogador_id"] == jogador_id):
-        if lesao["tipo"] == "proximo_jogo":
-            if lesao.get("partida_id") == str(partida["id"]) and lesao_ativa(
-                lesao, partida.get("status")
-            ):
-                return "lesão"
-        elif lesao_ativa(lesao) and (lesao.get("termina_em") or "") >= partida.get("data", ""):
-            return "lesão"
+    if lesao_que_bloqueia(jogador_id, partida, lesoes):
+        return "lesão"
     return None
 
 

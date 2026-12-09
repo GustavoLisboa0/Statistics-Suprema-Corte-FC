@@ -13,8 +13,8 @@ from models import (
     PresencaUpdatePagamento,
     PresencaUpdatePosicao,
     PresencaUpdateStatus,
-    lesao_ativa,
-    punicao_ativa,
+    lesao_que_bloqueia,
+    punicao_que_bloqueia,
 )
 
 router = APIRouter(prefix="/partidas", tags=["Presença"])
@@ -33,7 +33,7 @@ def _so_digitos(valor: str | None) -> str:
 
 def _punicao_ativa_do_jogador(jogador_id: str) -> dict | None:
     punicoes = supabase.table(TABLE_PUNICOES).select("*").eq("jogador_id", jogador_id).execute().data or []
-    return next((p for p in punicoes if punicao_ativa(p)), None)
+    return punicao_que_bloqueia(jogador_id, punicoes)
 
 
 def _mensagem_punicao(punicao: dict) -> str:
@@ -53,25 +53,9 @@ def _mensagem_punicao(punicao: dict) -> str:
 
 
 def _lesao_que_bloqueia(jogador_id: str, partida: dict) -> dict | None:
-    """
-    Acha a lesão (se houver) que impede confirmar presença NESTA partida.
-
-    Tipo "proximo_jogo" só bloqueia a partida exata travada no registro,
-    enquanto ela ainda estiver "agendada" — não trava confirmações de jogos
-    futuros além dele. Tipo "data" bloqueia qualquer partida cuja data caia
-    dentro do prazo da lesão, já que "machucado até dia X" vale pra qualquer
-    jogo nesse meio tempo.
-    """
+    """Lesão (se houver) que impede confirmar presença NESTA partida; regra em models.py."""
     lesoes = supabase.table(TABLE_LESOES).select("*").eq("jogador_id", jogador_id).execute().data or []
-    for lesao in lesoes:
-        if lesao["tipo"] == "proximo_jogo":
-            if lesao.get("partida_id") == str(partida["id"]) and lesao_ativa(
-                lesao, partida.get("status")
-            ):
-                return lesao
-        elif lesao_ativa(lesao) and lesao.get("termina_em", "") >= partida.get("data", ""):
-            return lesao
-    return None
+    return lesao_que_bloqueia(jogador_id, partida, lesoes)
 
 
 def _mensagem_lesao(lesao: dict) -> str:
