@@ -1769,6 +1769,13 @@ para o próximo item. Nenhum agente faz commit ou push.
 - **F14 (2026-12-09, decisão do usuário):** saíram o `recharts` e o
   `components/ui/chart.tsx`, que nenhuma tela usava. Gráfico novo terá que
   reinstalar (o chart do shadcn usa recharts).
+- **F12 (2026-12-09, decisão do usuário):** o novo `backend/pytest.ini`
+  silencia só o `DeprecationWarning` do `starlette.testclient` sobre
+  `anyio.abc.BlockingPortal` (vem do FastAPI 0.115.6). A suíte passa sem
+  nenhum warning. Tirar o filtro quando o FastAPI for atualizado.
+- **Rodada encerrada em 2026-12-09:** todos os achados F1–F15 foram
+  corrigidos. Ficam pendentes as migrations 016 e 017 (seção 6), que o
+  usuário precisa rodar no Supabase.
 
 ## 6. Pendências e pontos em aberto
 
