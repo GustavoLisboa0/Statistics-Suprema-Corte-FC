@@ -1276,6 +1276,12 @@ no scratchpad da sessão — regerar se mexer em `escalacao.py` de novo.
 tempos), e a aba do preview oculta faz `requestAnimationFrame` rodar a ~1 Hz
 (ver 4.5) — para custo de clique, medir o tempo dentro de `el.click()`.
 
+**Ressalva (2026-11-23, ver 5.18):** o "~6,2 s → ~3,2 s" acima foi medido
+com `comparar_opcoes=false` (corpo só com `goleiro_id`; o padrão do
+`GerarPayload` é `False`). O "Gerar" do front manda `comparar_opcoes=true`
+no modo automático (`escalacao.tsx:876`), que cai em `opcoes_de_trocas` e
+custa bem mais. O caminho medido é o do "trocar fixo".
+
 ## 5.12 Goleiro isento de pagamento e links de contato (2026-12-01, branch `updates-breno`)
 
 - **Goleiro não paga** (pedido do usuário): quem confirma com posição
@@ -1391,12 +1397,6 @@ troca, lado do campo, `.bat` local). Os commits de performance de 2026-11-12
 `git merge-base --is-ancestor` contra a branch de destino já atualizada.
 Se a Vercel faz deploy automático da `main`, ele dispara com esse push.
 
-**Ressalva (2026-11-23, ver 5.18):** o "~6,2 s → ~3,2 s" acima foi medido
-com `comparar_opcoes=false` (corpo só com `goleiro_id`; o padrão do
-`GerarPayload` é `False`). O "Gerar" do front manda `comparar_opcoes=true`
-no modo automático (`escalacao.tsx:876`), que cai em `opcoes_de_trocas` e
-custa bem mais. O caminho medido é o do "trocar fixo".
-
 ## 5.18 Auditoria de rotas, infra e performance (2026-11-23)
 
 Fase 1, só análise, pedida pelo responsável por rotas/infra/performance
@@ -1470,8 +1470,8 @@ novo (autorizados pelo usuário). Não existe CI no repositório.
 
 ## 5.19 Sessão: logout, erros do Supabase Auth e refresh único (2026-11-24)
 
-Itens R1, A1 e R2 da auditoria (5.18), pedidos pelo usuário. **Não
-commitados.**
+Itens R1, A1 e R2 da auditoria (5.18), pedidos pelo usuário. **Mesclados
+no `main` em 2026-12-09 (PR #1).**
 
 - **R1, `components/AppTopbar.tsx`:** o `sair` chama `qc.clear()` antes de
   navegar. Antes, quem entrava em seguida na mesma aba via o cache da pessoa
