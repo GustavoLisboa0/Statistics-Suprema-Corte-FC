@@ -4,7 +4,7 @@ Arquivo de memória entre sessões. Registra permissões concedidas, decisões
 tomadas, features entregues e erros já diagnosticados (com a solução), para
 não repetir investigação.
 
-Última atualização: 2026-12-09 (5.17)
+Última atualização: 2026-12-09 (5.17, migrações 014/015 aplicadas)
 
 > **Manutenção obrigatória (instrução do usuário, 2026-08-07):** este arquivo
 > deve ser atualizado sempre que houver algo que caiba nas seções abaixo —
@@ -1396,7 +1396,8 @@ Se a Vercel faz deploy automático da `main`, ele dispara com esse push.
   `c360289`, `e534a77`, `0d0e422`, `b5be178`, `544c987`). Falta medir em
   produção (Render + Supabase de verdade): os números acima são do banco local.
 - **Migrações 014 e 015** (prioridade por posição, preferência de troca):
-  conferir com o usuário se já foram rodadas no Supabase (ver 5.13 e 5.14).
+  o usuário confirmou em 2026-12-09 que já rodou as duas no Supabase. Nenhuma
+  migração pendente.
 
 - **Redesign (5.10):** commitado em 6 commits por tela (`bac521f` tema e
   barra de topo, `e930ab3` dashboard, `29b81e2` partidas, `bf07be8` elenco,
