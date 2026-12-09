@@ -47,6 +47,7 @@ _PADROES: dict[str, dict[str, Any]] = {
         "status": "agendada",
         "placar_suprema": 0,
         "placar_adversario": 0,
+        "punicoes_descontadas": False,
         "created_at": _agora,
     },
     "presenca": {

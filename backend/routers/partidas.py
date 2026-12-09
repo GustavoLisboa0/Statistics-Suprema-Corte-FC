@@ -7,7 +7,7 @@ from auth import exige_editor, usuario_atual
 from clima import buscar_clima
 from database import supabase
 from models import Partida, PartidaCreate, PartidaUpdate
-from routers.punicoes import avancar_punicoes_por_jogos
+from routers.punicoes import descontar_jogo_da_partida
 
 # Toda rota daqui exige login; escrita exige papel de editor.
 router = APIRouter(
@@ -87,15 +87,16 @@ def atualizar_partida(
     if not payload:
         raise HTTPException(status_code=400, detail="Nenhum campo para atualizar")
 
-    atual = (
-        supabase.table(TABLE).select("status,data,horario").eq("id", str(partida_id)).execute()
-    )
+    # "*" e não uma lista de colunas: assim a leitura não quebra num banco
+    # que ainda não tem `punicoes_descontadas` (migração 016).
+    atual = supabase.table(TABLE).select("*").eq("id", str(partida_id)).execute()
     if not atual.data:
         raise HTTPException(status_code=404, detail="Partida não encontrada")
     estado_atual = atual.data[0]
 
-    # Descobre se a partida está VIRANDO "realizada" (não se já estava), pra
-    # descontar jogo de punição uma única vez por partida.
+    # Descobre se a partida está VIRANDO "realizada" (não se já estava). O
+    # desconto de punição ainda confere a marca da partida, para não contar
+    # o mesmo jogo duas vezes se ela for e voltar (ver descontar_jogo_da_partida).
     vira_realizada = (
         payload.get("status") == "realizada" and estado_atual["status"] != "realizada"
     )
@@ -123,7 +124,7 @@ def atualizar_partida(
         raise HTTPException(status_code=404, detail="Partida não encontrada")
 
     if vira_realizada:
-        avancar_punicoes_por_jogos()
+        descontar_jogo_da_partida(str(partida_id), estado_atual)
 
     return resposta.data[0]
 

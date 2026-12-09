@@ -121,6 +121,9 @@ create table if not exists partidas (
     valor_goleiro           numeric(10, 2),
     -- Retorno da Open-Meteo (previsão ou clima real), lido/gravado como bloco (migração 008).
     clima                   jsonb,
+    -- Já descontou 1 jogo das punições "por jogos"? Gravado na 1ª vez que a
+    -- partida vira "realizada"; impede descontar de novo (migração 016).
+    punicoes_descontadas    boolean not null default false,
     created_at              timestamptz not null default now()
 );
 

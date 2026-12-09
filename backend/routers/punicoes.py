@@ -1,3 +1,4 @@
+import logging
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -12,6 +13,9 @@ from models import Punicao, PunicaoCreate, PunicaoUpdate, punicao_ativa
 router = APIRouter(prefix="/jogadores", tags=["Punições"], dependencies=[Depends(exige_editor)])
 
 TABLE = "punicoes"
+TABLE_PARTIDAS = "partidas"
+
+logger = logging.getLogger(__name__)
 
 
 def avancar_punicoes_por_jogos() -> None:
@@ -29,6 +33,38 @@ def avancar_punicoes_por_jogos() -> None:
             continue
         novo = min(p["jogos_cumpridos"] + 1, p["jogos_totais"])
         supabase.table(TABLE).update({"jogos_cumpridos": novo}).eq("id", p["id"]).execute()
+
+
+def descontar_jogo_da_partida(partida_id: str, partida_atual: dict) -> bool:
+    """
+    Desconta 1 jogo das punições ativas por causa desta partida, no máximo uma
+    vez por partida. Devolve True se descontou agora.
+
+    Chamado quando a partida VIRA "realizada". A marca
+    `partidas.punicoes_descontadas` (migração 016) lembra que o jogo já foi
+    contado: se a partida voltar para "agendada" e for marcada como
+    realizada de novo, não desconta outra vez. O desconto não é devolvido
+    automaticamente quando a partida deixa de ser "realizada"; quem corrige é
+    o admin, pelo ajuste manual de `jogos_cumpridos`.
+
+    Se a coluna ainda não existir (migração 016 não rodada), não dá para
+    gravar a marca: registra um aviso e desconta como antes, sem quebrar o
+    salvamento da partida.
+    """
+    if partida_atual.get("punicoes_descontadas"):
+        return False
+    try:
+        supabase.table(TABLE_PARTIDAS).update({"punicoes_descontadas": True}).eq(
+            "id", partida_id
+        ).execute()
+    except Exception:  # noqa: BLE001 — sem a marca, segue o comportamento antigo
+        logger.warning(
+            "Não foi possível marcar a partida como descontada "
+            "(a migration_016 já rodou?); descontando sem a marca.",
+            exc_info=True,
+        )
+    avancar_punicoes_por_jogos()
+    return True
 
 
 @router.get("/{jogador_id}/punicoes", response_model=list[Punicao])

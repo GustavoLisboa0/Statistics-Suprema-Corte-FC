@@ -1741,6 +1741,18 @@ para o próximo item. Nenhum agente faz commit ou push.
   `react-refresh/only-export-components` só em `src/components/ui/**` (o
   shadcn exporta variantes junto do componente). O eslint do front inteiro
   agora sai com 0 erros e 0 avisos, ignorando o fim de linha.
+- **F2 (2026-12-09):** o desconto de punição "por jogos" é **uma vez por
+  partida**.
+  - A coluna `partidas.punicoes_descontadas` é gravada na 1ª vez que a
+    partida vira "realizada", em `descontar_jogo_da_partida()`
+    (`routers/punicoes.py`). Depois disso a partida não desconta mais.
+  - Voltar para agendada/cancelada **não devolve** o desconto: o admin
+    corrige pelo stepper (5.6).
+  - Uma punição criada depois do jogo não é descontada por ele.
+  - `atualizar_partida` lê a partida com `select("*")`. Gravar a marca fica
+    num `try`: sem a coluna, loga um aviso e segue como antes.
+  - Migration 016 (pendente; ver seção 6). Testes:
+    `tests/test_punicoes_desconto.py` (6).
 
 ## 6. Pendências e pontos em aberto
 
@@ -1748,8 +1760,13 @@ para o próximo item. Nenhum agente faz commit ou push.
   `c360289`, `e534a77`, `0d0e422`, `b5be178`, `544c987`). Falta medir em
   produção (Render + Supabase de verdade): os números acima são do banco local.
 - **Migrações 014 e 015** (prioridade por posição, preferência de troca):
-  o usuário confirmou em 2026-12-09 que já rodou as duas no Supabase. Nenhuma
-  migração pendente.
+  o usuário confirmou em 2026-12-09 que já rodou as duas no Supabase.
+- **Migração 016 PENDENTE** (`database/migration_016_punicoes_descontadas.sql`,
+  F2, 2026-12-09): rodar no SQL Editor do Supabase.
+  - O código já no `main` funciona sem ela: sem a coluna, loga um aviso e
+    desconta como antes.
+  - A proteção contra desconto duplo só vale depois que ela rodar.
+  - Atualizar este item quando o usuário confirmar.
 
 - **Sessão (5.19), decisões (5.18) e medição (5.20):** PRs #1
   (`perf/auditoria-e-sessao`) e #2 (`perf/medicao-rotas`) mescladas no
