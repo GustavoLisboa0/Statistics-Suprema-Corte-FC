@@ -976,10 +976,18 @@ function FormularioAdmin({
     };
   };
 
+  // Só o último pedido de geração vale: um pedido novo cancela o anterior, e a
+  // resposta antiga nunca sobrescreve a mais nova.
+  const pedidoGerar = useRef<AbortController | null>(null);
   const gerar = useMutation({
-    mutationFn: (p: GerarPayload) => gerarEscalacao(partida.id, p),
+    mutationFn: (p: GerarPayload) => {
+      pedidoGerar.current?.abort();
+      const controle = new AbortController();
+      pedidoGerar.current = controle;
+      return gerarEscalacao(partida.id, p, controle.signal);
+    },
     onSuccess: (resposta) => {
-      cacheGrupos.current.clear();
+      limparAvaliacoes();
       setPrevia(resposta);
       setOpcaoSel((atual) => {
         const antiga = previa?.opcoes?.[atual];
@@ -990,7 +998,10 @@ function FormularioAdmin({
         return achada >= 0 ? achada : 0;
       });
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) => {
+      if (e.name === "AbortError") return; // trocado por um pedido mais novo
+      toast.error(e.message);
+    },
   });
 
   // Trocar quem joga o jogo todo dentro de uma opção.
@@ -1026,22 +1037,52 @@ function FormularioAdmin({
     onError: (e: Error) => toast.error(e.message),
   });
 
-  // Grupos que podem jogar o jogo todo: guarda o resultado até gerar de novo.
+  // Grupos que podem jogar o jogo todo (cálculo pesado). Guarda o PEDIDO, não
+  // só o resultado: fechar e reabrir a janela antes de terminar reaproveita o
+  // mesmo pedido em vez de disparar outro cálculo igual. O fetch só é
+  // cancelado quando ninguém mais vai usar a resposta: ao gerar de novo
+  // (o resultado ficaria velho) ou ao sair da tela.
   const montarRef = useRef(montarPayload);
   montarRef.current = montarPayload;
-  const cacheGrupos = useRef(new Map<number, GrupoDeFixos[]>());
+  const cacheGrupos = useRef(
+    new Map<number, { promessa: Promise<GrupoDeFixos[]>; controle: AbortController }>(),
+  );
+  const limparAvaliacoes = useCallback(() => {
+    for (const a of cacheGrupos.current.values()) a.controle.abort();
+    cacheGrupos.current.clear();
+  }, []);
   const avaliar = useCallback(
-    async (quantos: number) => {
+    (quantos: number) => {
       const guardado = cacheGrupos.current.get(quantos);
-      if (guardado) return guardado;
-      const r = await avaliarGrupos(partida.id, {
-        ...montarRef.current(semente, restricoes, { comparar: false }),
-        avaliar_fixos: quantos,
+      if (guardado) return guardado.promessa;
+      const controle = new AbortController();
+      const promessa = avaliarGrupos(
+        partida.id,
+        {
+          ...montarRef.current(semente, restricoes, { comparar: false }),
+          avaliar_fixos: quantos,
+        },
+        controle.signal,
+      ).then((r) => r.grupos);
+      // Falhou ou foi cancelado: sai do cache, para a próxima abertura tentar de novo.
+      promessa.catch(() => {
+        if (cacheGrupos.current.get(quantos)?.promessa === promessa) {
+          cacheGrupos.current.delete(quantos);
+        }
       });
-      cacheGrupos.current.set(quantos, r.grupos);
-      return r.grupos;
+      cacheGrupos.current.set(quantos, { promessa, controle });
+      return promessa;
     },
     [partida.id, semente, restricoes],
+  );
+
+  // Ao sair da tela (ou trocar de jogo), cancela o que ainda estiver no ar.
+  useEffect(
+    () => () => {
+      pedidoGerar.current?.abort();
+      limparAvaliacoes();
+    },
+    [limparAvaliacoes],
   );
 
   const escolherOpcao = useCallback((i: number) => startTransition(() => setOpcaoSel(i)), []);
@@ -1142,6 +1183,7 @@ function FormularioAdmin({
   };
 
   const removerRestricao = (i: number) => {
+    if (gerar.isPending) return; // igual ao adicionar: um pedido por vez
     const lista = restricoes.filter((_, k) => k !== i);
     setRestricoes(lista);
     rodar(semente, lista);
@@ -1688,7 +1730,8 @@ function FormularioAdmin({
                             type="button"
                             aria-label={`Remover ajuste de ${nomeDe(r.jogador_id)}`}
                             onClick={() => removerRestricao(i)}
-                            className="inline-flex h-11 w-11 items-center justify-center rounded-full text-muted-foreground hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            disabled={gerar.isPending}
+                            className="inline-flex h-11 w-11 items-center justify-center rounded-full text-muted-foreground hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
                           >
                             <X className="h-4 w-4" aria-hidden="true" />
                           </button>

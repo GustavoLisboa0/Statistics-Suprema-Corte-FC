@@ -368,8 +368,12 @@ export type GrupoDeFixos = {
   aceitavel: boolean;
 };
 
-export function avaliarGrupos(partidaId: string, payload: GerarPayload) {
-  return api.post<{ grupos: GrupoDeFixos[] }>(`/partidas/${partidaId}/escalacao/gerar`, payload);
+export function avaliarGrupos(partidaId: string, payload: GerarPayload, signal?: AbortSignal) {
+  return api.post<{ grupos: GrupoDeFixos[] }>(
+    `/partidas/${partidaId}/escalacao/gerar`,
+    payload,
+    signal,
+  );
 }
 
 /** Quem joga o tempo todo nesta escalação (sem contar o goleiro). */
@@ -379,8 +383,8 @@ export function quemJogaTudo(res: ResultadoEscalacao): string[] {
     .map(([id]) => id);
 }
 
-export function gerarEscalacao(partidaId: string, payload: GerarPayload) {
-  return api.post<PreviaEscalacao>(`/partidas/${partidaId}/escalacao/gerar`, payload);
+export function gerarEscalacao(partidaId: string, payload: GerarPayload, signal?: AbortSignal) {
+  return api.post<PreviaEscalacao>(`/partidas/${partidaId}/escalacao/gerar`, payload, signal);
 }
 
 /** Escalação salva da partida, ou `null` se ainda não existe. */
