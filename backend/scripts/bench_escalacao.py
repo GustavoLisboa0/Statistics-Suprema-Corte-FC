@@ -18,7 +18,7 @@ Modos:
   real   — chama as funções como estão; mede só tempo de parede.
   serial — troca o pool por um laço (tempo de parede ≈ CPU em 1 núcleo).
   medir  — réplica instrumentada de `_rodar_em_paralelo` (mesmo nº de processos,
-           mesmo `result(timeout=...)` em sequência). Cada processo filho devolve a
+           mesmo "spawn" e mesmo prazo global do lote). Cada processo filho devolve a
            CPU gasta e o pico de memória. Com isso, separa a CPU do processo web da
            CPU dos filhos e simula a cota (--cota).
 
@@ -34,7 +34,7 @@ import os
 import subprocess
 import sys
 import time
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, wait
 from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parent.parent
@@ -155,11 +155,16 @@ class Medidor:
             # A CPU desse trabalho entra no próximo trecho "web" (não mexe na marca).
             return [e._gerar_ou_none(t) for t in trabalhos]
         if self.pool is None:
-            self.pool = ProcessPoolExecutor(max_workers=self.workers)
+            self.pool = ProcessPoolExecutor(max_workers=self.workers, mp_context=e._contexto_mp())
         futuros = [self.pool.submit(_trabalho_medido, t) for t in trabalhos]
+        _, pendentes = wait(futuros, timeout=self.timeout)
+        if pendentes:  # o código descarta o pool e a rota responde 503
+            self.pool.shutdown(wait=False, cancel_futures=True)
+            self.pool = None
+            raise e.EscalacaoDemorada(e.MSG_DEMORADA)
         saida, cpus = [], []
         for f in futuros:
-            res, cpu, pico, pid = f.result(timeout=self.timeout)
+            res, cpu, pico, pid = f.result()
             saida.append(res)
             cpus.append(cpu)
             self.pico_filhos[pid] = max(self.pico_filhos.get(pid, 0.0), pico)
@@ -218,7 +223,11 @@ def _motor(q, workers, fila, t, em_execucao=(), extra=None, parar_em=None, ate_e
 
 
 def simular(trechos, q: float, workers: int, timeout: float) -> dict:
-    """Tempo de parede estimado com cota `q`, seguindo o `result(timeout)` em sequência do código."""
+    """
+    Tempo de parede estimado com cota `q`, seguindo o prazo global do lote do
+    código: se o lote não termina em `timeout` segundos, o pool é descartado e
+    a rota responde 503 (nada é refeito em série).
+    """
     t = 0.0
     eventos = []
     for tipo, valor in trechos:
@@ -226,30 +235,14 @@ def simular(trechos, q: float, workers: int, timeout: float) -> dict:
             t += valor / min(1.0, q)
             continue
         cpus = list(valor)
-        fila = list(enumerate(cpus))
         inicio = t
-        concluidos, *_ = _motor(q, workers, fila, t)
-        chamada = inicio
-        estourou_em = None
-        for i in range(len(cpus)):
-            if concluidos[i] > chamada + timeout:
-                estourou_em = chamada + timeout
-                eventos.append(f"timeout no futuro {i + 1}/{len(cpus)} em t={estourou_em:.0f}s")
-                break
-            chamada = max(chamada, concluidos[i])
-        if estourou_em is None:
-            t = chamada
-            continue
-        # Timeout: o código zera o pool (sem shutdown) e refaz TODOS os trabalhos em série
-        # no processo web, enquanto os filhos órfãos continuam a fila antiga.
-        _, _, rodando, resto_fila, _, _ = _motor(q, workers, fila, inicio, parar_em=estourou_em)
-        _, fim, rodando2, fila2, _, _ = _motor(
-            q, workers, resto_fila, estourou_em, em_execucao=rodando,
-            extra=sum(cpus), ate_extra=True,
-        )
-        orfaos = sum(r[1] for r in rodando2) + sum(c for _, c in fila2)
-        eventos.append(f"refaz em série até t={fim:.0f}s; órfãos ainda com {orfaos:.1f}s de CPU")
-        t = fim
+        concluidos, *_ = _motor(q, workers, list(enumerate(cpus)), t)
+        fim_lote = max(concluidos.values(), default=inicio)
+        if fim_lote > inicio + timeout:
+            t = inicio + timeout
+            eventos.append(f"prazo de {timeout:g}s estourado em t={t:.0f}s: a rota responde 503")
+            break
+        t = fim_lote
     return {"parede_s": t, "eventos": eventos}
 
 
@@ -294,8 +287,10 @@ def main() -> None:
     ap.add_argument("--repeticoes", type=int, default=1, help="rodadas por tamanho de elenco")
     ap.add_argument("--funcoes", nargs="+", choices=list(FUNCOES), default=list(FUNCOES))
     ap.add_argument("--cota", type=float, nargs="+", default=[0.1], help="CPUs da instância (modo medir)")
-    ap.add_argument("--workers", type=int, default=3, help="processos do pool (código: 3)")
-    ap.add_argument("--timeout", type=float, default=120, help="timeout por futuro (código: 120)")
+    ap.add_argument("--workers", type=int, default=e._processos_do_pool(),
+                    help="processos do pool (código: ESCALACAO_PROCESSOS, padrão 3)")
+    ap.add_argument("--timeout", type=float, default=e._prazo_do_lote(),
+                    help="prazo do lote inteiro, em s (código: ESCALACAO_PRAZO_S, padrão 600)")
     ap.add_argument("--rss-web", action="store_true", help="mede a memória do processo web e sai")
     args = ap.parse_args()
 
@@ -323,6 +318,9 @@ def main() -> None:
                 fn(js)
             except e.EscalacaoInviavel as erro:
                 print(f"{nome}: inviável ({erro})")
+                continue
+            except e.EscalacaoDemorada:
+                print(f"{nome}: passou do prazo de {args.timeout:g}s (a rota responderia 503)")
                 continue
             parede = time.perf_counter() - inicio
             linha = f"{nome:68s} parede {parede:6.1f}s"

@@ -10,6 +10,11 @@ services:
     startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT --no-access-log
     healthCheckPath: /
     envVars:
+      # Mesma versão do ambiente local (README pede Python 3.12). Sem isto a
+      # Render usa a versão padrão dela, que muda com o tempo. Manter igual
+      # a backend/.python-version.
+      - key: PYTHON_VERSION
+        value: 3.12.10
       - key: SUPABASE_URL
         sync: false
       - key: SUPABASE_KEY

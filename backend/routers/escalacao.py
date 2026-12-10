@@ -22,6 +22,7 @@ from escalacao import (
     DURACAO_PADRAO,
     SUBSTITUICOES_PADRAO,
     TROCAS_POR_VEZ_PADRAO,
+    EscalacaoDemorada,
     EscalacaoInviavel,
     FORMACOES,
     avisos_de_igualdade,
@@ -352,6 +353,8 @@ def gerar(partida_id: UUID, payload: GerarPayload, usuario: dict = Depends(exige
             )
         except EscalacaoInviavel as erro:
             raise HTTPException(status_code=422, detail=str(erro))
+        except EscalacaoDemorada as erro:
+            raise HTTPException(status_code=503, detail=str(erro))
         return {"grupos": grupos}
     opcoes = None
     try:
@@ -372,6 +375,8 @@ def gerar(partida_id: UUID, payload: GerarPayload, usuario: dict = Depends(exige
             )
     except EscalacaoInviavel as erro:
         raise HTTPException(status_code=422, detail=str(erro))
+    except EscalacaoDemorada as erro:
+        raise HTTPException(status_code=503, detail=str(erro))
 
     # Dados públicos de cada convocado (nome, camisa, posições) vão junto no
     # resultado: assim a tela e o PDF mostram a escalação salva sem buscar

@@ -23,8 +23,11 @@ Ideia geral
 
 from __future__ import annotations
 
+import logging
 import math
+import os
 import random
+import threading
 from functools import lru_cache
 from itertools import combinations, product
 from typing import Any, Optional
@@ -158,6 +161,10 @@ _OBRIGATORIO = -1_000  # custo (bônus) de quem tem que estar em campo
 
 class EscalacaoInviavel(ValueError):
     """Não existe escalação possível com os dados/regras recebidos."""
+
+
+class EscalacaoDemorada(RuntimeError):
+    """As gerações em paralelo passaram do prazo (ESCALACAO_PRAZO_S)."""
 
 
 # ---------------------------------------------------------------------------
@@ -2051,25 +2058,157 @@ def _gerar_ou_none(argumentos: tuple) -> Optional[dict]:
         return None
 
 
+# ---------------------------------------------------------------------------
+# Execução em paralelo (processos separados)
+# ---------------------------------------------------------------------------
+# Só muda COMO as gerações rodam, nunca o resultado: cada trabalho é o mesmo
+# `gerar_automatico` com a mesma entrada (e semente), em série ou no pool.
+logger = logging.getLogger(__name__)
+
+PROCESSOS_PADRAO = 3
+# Prazo do lote inteiro, não de cada trabalho. Antes eram 120 s por trabalho,
+# esperados um depois do outro, sem limite total.
+# 600 s = cerca de 2× o pior caso estimado em produção: "Quem joga o jogo
+# todo" com 18 convocados gasta 40–47 s de CPU local × fator 4–6 da Render
+# free = 162–279 s (o bench simula 186–274 s). Duas gerações ao mesmo tempo
+# quase dobram isso, e o prazo não pode cortar geração normal.
+# Limite da Render: a documentação (lida em 2026-12-10) não fixa duração
+# máxima de requisição HTTP para web services. Nada sobre isso em
+# https://render.com/docs/web-services, https://render.com/docs/free,
+# https://render.com/docs/faq nem https://render.com/docs/troubleshooting-deploys.
+# O único número de tempo é o do plano free: o serviço hiberna após 15 min
+# SEM tráfego, o que não corta uma requisição em andamento [hipótese].
+PRAZO_PADRAO_S = 600.0
+MSG_DEMORADA = "A geração demorou demais. Tente de novo em instantes."
+
 _PISCINA: Any = None
+_PISCINA_PROCESSOS = 0
+# Rotas `def` rodam em threads: duas gerações podem chegar juntas.
+_PISCINA_LOCK = threading.Lock()
+
+
+def _processos_do_pool() -> int:
+    """Nº de processos (ESCALACAO_PROCESSOS). 0 ou 1 = sem pool, tudo em série."""
+    valor = os.getenv("ESCALACAO_PROCESSOS", "").strip()
+    if not valor:
+        return PROCESSOS_PADRAO
+    try:
+        return max(0, int(valor))
+    except ValueError:
+        logger.warning("ESCALACAO_PROCESSOS inválido (%r): usando %d", valor, PROCESSOS_PADRAO)
+        return PROCESSOS_PADRAO
+
+
+def _prazo_do_lote() -> float:
+    """Prazo, em segundos, para o lote inteiro terminar (ESCALACAO_PRAZO_S)."""
+    valor = os.getenv("ESCALACAO_PRAZO_S", "").strip()
+    if not valor:
+        return PRAZO_PADRAO_S
+    try:
+        prazo = float(valor)
+    except ValueError:
+        prazo = 0
+    if prazo <= 0:
+        logger.warning("ESCALACAO_PRAZO_S inválido (%r): usando %g", valor, PRAZO_PADRAO_S)
+        return PRAZO_PADRAO_S
+    return prazo
+
+
+def _contexto_mp():
+    """
+    Processos novos por "spawn" (igual em Windows, Linux e macOS). Com "fork",
+    o filho seria cópia do processo web, que tem threads (Uvicorn, a
+    threadpool das rotas `def`, o cliente HTTP): um lock preso no momento da
+    cópia trava o filho. O custo do spawn (iniciar o Python e importar
+    `escalacao`) é pago uma vez por processo, porque o pool é reaproveitado.
+    """
+    import multiprocessing
+
+    return multiprocessing.get_context("spawn")
+
+
+def _descartar_piscina(piscina: Any) -> None:
+    """
+    Fecha `piscina` sem esperar: cancela o que está na fila e encerra os
+    filhos. Só tira o pool global se ainda for o mesmo (outra requisição pode
+    já ter criado um novo).
+    """
+    global _PISCINA, _PISCINA_PROCESSOS
+    if piscina is None:
+        return
+    with _PISCINA_LOCK:
+        if _PISCINA is piscina:
+            _PISCINA, _PISCINA_PROCESSOS = None, 0
+    # Guarda os filhos antes do shutdown, que pode limpar a lista.
+    filhos = list((getattr(piscina, "_processes", None) or {}).values())
+    try:
+        piscina.shutdown(wait=False, cancel_futures=True)
+    except Exception:  # noqa: BLE001 — o pool já pode estar quebrado
+        pass
+    # Um trabalho em andamento não é cancelável: sem isto, o filho seguiria
+    # gastando CPU numa geração que ninguém vai usar.
+    for filho in filhos:
+        try:
+            if filho.is_alive():
+                filho.terminate()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _piscina(processos: int):
+    """O pool global, criado na 1ª vez (ou recriado se o nº de processos mudou)."""
+    global _PISCINA, _PISCINA_PROCESSOS
+    antigo = None
+    with _PISCINA_LOCK:
+        if _PISCINA is not None and _PISCINA_PROCESSOS != processos:
+            antigo = _PISCINA
+            _PISCINA, _PISCINA_PROCESSOS = None, 0
+        if _PISCINA is None:
+            from concurrent.futures import ProcessPoolExecutor
+
+            _PISCINA = ProcessPoolExecutor(max_workers=processos, mp_context=_contexto_mp())
+            _PISCINA_PROCESSOS = processos
+        piscina = _PISCINA
+    if antigo is not None:
+        _descartar_piscina(antigo)
+    return piscina
 
 
 def _rodar_em_paralelo(trabalhos: list[tuple]) -> list[Optional[dict]]:
     """
     Roda as gerações ao mesmo tempo, em processos separados (cada uma usa um
-    núcleo do computador). Se não der para usar processos, roda uma por vez.
-    """
-    global _PISCINA
-    if len(trabalhos) > 1:
-        try:
-            if _PISCINA is None:
-                from concurrent.futures import ProcessPoolExecutor
+    núcleo do computador). Sem pool (ESCALACAO_PROCESSOS 0 ou 1, um trabalho
+    só, ou falha ao usar processos), roda uma por vez.
 
-                _PISCINA = ProcessPoolExecutor(max_workers=3)
-            futuros = [_PISCINA.submit(_gerar_ou_none, t) for t in trabalhos]
-            return [f.result(timeout=120) for f in futuros]
-        except Exception:  # noqa: BLE001 — qualquer falha de processo: cai para o modo simples
-            _PISCINA = None
+    Se o lote passar do prazo (ESCALACAO_PRAZO_S), descarta o pool e levanta
+    EscalacaoDemorada, sem refazer em série (dobraria a espera).
+    """
+    from concurrent.futures import wait
+
+    processos = _processos_do_pool()
+    if len(trabalhos) > 1 and processos > 1:
+        prazo = _prazo_do_lote()
+        piscina = None
+        try:
+            piscina = _piscina(processos)
+            futuros = [piscina.submit(_gerar_ou_none, t) for t in trabalhos]
+            _, pendentes = wait(futuros, timeout=prazo)
+        except Exception:  # noqa: BLE001 — não deu para usar processos: modo simples
+            logger.warning("Pool da escalação falhou; rodando em série", exc_info=True)
+            _descartar_piscina(piscina)
+        else:
+            if pendentes:
+                logger.warning(
+                    "Escalação passou do prazo de %g s (%d de %d trabalhos sem terminar)",
+                    prazo, len(pendentes), len(futuros),
+                )
+                _descartar_piscina(piscina)
+                raise EscalacaoDemorada(MSG_DEMORADA)
+            try:
+                return [f.result() for f in futuros]
+            except Exception:  # noqa: BLE001 — filho morreu ou erro inesperado: modo simples
+                logger.warning("Pool da escalação falhou; rodando em série", exc_info=True)
+                _descartar_piscina(piscina)
     return [_gerar_ou_none(t) for t in trabalhos]
 
 
