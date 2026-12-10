@@ -4,7 +4,7 @@ Arquivo de memória entre sessões. Registra permissões concedidas, decisões
 tomadas, features entregues e erros já diagnosticados (com a solução), para
 não repetir investigação.
 
-Última atualização: 2026-12-09 (5.21: fábrica de software, achados fora do escopo)
+Última atualização: 2026-12-10 (migrations 016 e 017 aplicadas no Supabase)
 
 > **Manutenção obrigatória (instrução do usuário, 2026-08-07):** este arquivo
 > deve ser atualizado sempre que houver algo que caiba nas seções abaixo —
@@ -1751,7 +1751,7 @@ para o próximo item. Nenhum agente faz commit ou push.
   - Uma punição criada depois do jogo não é descontada por ele.
   - `atualizar_partida` lê a partida com `select("*")`. Gravar a marca fica
     num `try`: sem a coluna, loga um aviso e segue como antes.
-  - Migration 016 (pendente; ver seção 6). Testes:
+  - Migration 016 (aplicada em 2026-12-10). Testes:
     `tests/test_punicoes_desconto.py` (6).
 - **F1 (2026-12-09):** confirmar presença agora conta as vagas de linha e
   grava numa operação só.
@@ -1774,8 +1774,8 @@ para o próximo item. Nenhum agente faz commit ou push.
   `anyio.abc.BlockingPortal` (vem do FastAPI 0.115.6). A suíte passa sem
   nenhum warning. Tirar o filtro quando o FastAPI for atualizado.
 - **Rodada encerrada em 2026-12-09:** todos os achados F1–F15 foram
-  corrigidos. Ficam pendentes as migrations 016 e 017 (seção 6), que o
-  usuário precisa rodar no Supabase.
+  corrigidos. As migrations 016 e 017 foram aplicadas no Supabase em
+  2026-12-10 (seção 6).
 
 ## 6. Pendências e pontos em aberto
 
@@ -1784,18 +1784,15 @@ para o próximo item. Nenhum agente faz commit ou push.
   produção (Render + Supabase de verdade): os números acima são do banco local.
 - **Migrações 014 e 015** (prioridade por posição, preferência de troca):
   o usuário confirmou em 2026-12-09 que já rodou as duas no Supabase.
-- **Migração 016 PENDENTE** (`database/migration_016_punicoes_descontadas.sql`,
-  F2, 2026-12-09): rodar no SQL Editor do Supabase.
-  - O código já no `main` funciona sem ela: sem a coluna, loga um aviso e
-    desconta como antes.
-  - A proteção contra desconto duplo só vale depois que ela rodar.
-  - Atualizar este item quando o usuário confirmar.
-- **Migração 017 PENDENTE** (`database/migration_017_gravar_presenca.sql`,
-  F1, 2026-12-09): cria a função `gravar_presenca`. Rodar no SQL Editor do
-  Supabase.
-  - Sem ela, a confirmação de presença funciona como antes, sem a trava das
-    vagas, e loga um aviso.
-  - Atualizar este item quando o usuário confirmar.
+- **Migrações 016 e 017 aplicadas** (2026-12-10): o usuário rodou as duas no
+  SQL Editor e conferiu. Em `partidas` existe a coluna
+  `punicoes_descontadas`, e em `pg_proc` existe a função `gravar_presenca`.
+  As proteções do F1 (trava das vagas) e do F2 (desconto único) estão
+  ativas em produção. Nenhuma migração pendente.
+  - Dica: o SQL Editor mostra só o resultado da **última** consulta quando
+    várias rodam juntas. Para conferir, rode cada `select` sozinho.
+  - O usuário agora tem acesso próprio ao painel do Supabase, por convite
+    para a organização.
 
 - **Sessão (5.19), decisões (5.18) e medição (5.20):** PRs #1
   (`perf/auditoria-e-sessao`) e #2 (`perf/medicao-rotas`) mescladas no
