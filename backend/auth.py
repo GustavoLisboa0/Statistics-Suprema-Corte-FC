@@ -1,5 +1,6 @@
 import asyncio
 import os
+import threading
 import time
 
 import httpx
@@ -30,10 +31,26 @@ MSG_INDISPONIVEL = "Servidor de login indisponível, tente de novo em instantes"
 MSG_MUITAS_TENTATIVAS = "Muitas tentativas de login. Aguarde um pouco e tente de novo"
 
 
+# Um cliente HTTP só para o processo: reaproveita a conexão TLS com o
+# Supabase Auth entre requisições (antes, cada chamada abria uma conexão
+# nova, com handshake). O httpx.Client pode ser usado por várias threads.
+_cliente_http: httpx.Client | None = None
+_cliente_lock = threading.Lock()
+
+
+def _cliente() -> httpx.Client:
+    global _cliente_http
+    if _cliente_http is None:
+        with _cliente_lock:
+            if _cliente_http is None:
+                _cliente_http = httpx.Client(timeout=10)
+    return _cliente_http
+
+
 def _chamar_supabase_auth(metodo: str, caminho: str, **kwargs) -> httpx.Response:
     """Faz a chamada ao Supabase Auth; timeout ou falha de rede vira 503."""
     try:
-        return httpx.request(metodo, f"{SUPABASE_URL}{caminho}", timeout=10, **kwargs)
+        return _cliente().request(metodo, f"{SUPABASE_URL}{caminho}", timeout=10, **kwargs)
     except httpx.RequestError as erro:  # timeout, conexão recusada, DNS...
         raise HTTPException(status_code=503, detail=MSG_INDISPONIVEL) from erro
 
@@ -90,7 +107,7 @@ def criar_conta(
     if metadata:
         corpo["data"] = metadata
 
-    resposta = httpx.post(
+    resposta = _cliente().post(
         f"{SUPABASE_URL}/auth/v1/signup",
         headers=_auth_headers(),
         json=corpo,
@@ -191,6 +208,15 @@ def limpar_cache_usuarios() -> None:
     _cache_usuarios.clear()
 
 
+# Single-flight: a 1ª tela depois do login dispara ~5 requisições juntas com
+# o mesmo token e o cache ainda frio. Sem isto, as 5 iam ao Supabase validar
+# o token e buscar o papel. Agora a 1ª vai, e as outras esperam o resultado
+# dela. Funciona entre tarefas do mesmo loop de eventos (o do Uvicorn).
+# A entrada sai daqui assim que a busca termina, com sucesso ou erro: um
+# 401/503 vale só para quem estava esperando e nunca entra no cache.
+_buscas_em_andamento: dict[str, asyncio.Task] = {}
+
+
 async def usuario_atual(authorization: str | None = Header(default=None)) -> dict:
     """Dependency: exige um Bearer token válido em qualquer requisição."""
     if not authorization or not authorization.lower().startswith("bearer "):
@@ -210,6 +236,28 @@ async def _usuario_do_token(token: str) -> dict:
         return dict(em_cache)  # cópia: quem recebe pode mexer sem sujar o cache
     marcar("auth_cache", 0)
 
+    loop = asyncio.get_running_loop()
+    busca = _buscas_em_andamento.get(token)
+    if busca is None or busca.get_loop() is not loop:
+        busca = loop.create_task(_buscar_usuario(token))
+        _buscas_em_andamento[token] = busca
+        busca.add_done_callback(lambda feita: _busca_terminou(token, feita))
+    # shield: se o cliente de uma das requisições desistir, a busca continua
+    # para as outras que estão esperando.
+    return dict(await asyncio.shield(busca))
+
+
+def _busca_terminou(token: str, busca: asyncio.Task) -> None:
+    if _buscas_em_andamento.get(token) is busca:
+        _buscas_em_andamento.pop(token, None)
+    # Marca o erro como lido: se todos que esperavam desistiram, o asyncio
+    # não registra "Task exception was never retrieved".
+    if not busca.cancelled():
+        busca.exception()
+
+
+async def _buscar_usuario(token: str) -> dict:
+    """Valida o token e busca o papel no Supabase; guarda no cache se der certo."""
     # _validar_token e papel_do_usuario usam httpx/supabase-py de forma
     # bloqueante. Chamados direto aqui (função async), cada um trava o único
     # loop de eventos do Uvicorn por ~0,5-1s — o servidor não processa NENHUMA

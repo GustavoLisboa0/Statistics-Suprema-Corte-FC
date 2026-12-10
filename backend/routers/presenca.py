@@ -1,5 +1,6 @@
 import logging
 import re
+from concurrent.futures import ThreadPoolExecutor
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -36,6 +37,29 @@ _FUNCAO_INEXISTENTE = {"PGRST202", "42883"}
 
 def _so_digitos(valor: str | None) -> str:
     return re.sub(r"\D", "", valor or "")
+
+
+# Leituras independentes rodam juntas (mesmo padrão de routers/escalacao.py):
+# o tempo de cada etapa passa a ser o da consulta mais lenta, não a soma.
+# Dois pools porque `_achar_jogador_da_conta` roda dentro do primeiro e
+# dispara consultas no segundo; no mesmo pool, um pool cheio esperaria a si
+# mesmo.
+_POOL_CONSULTAS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="presenca")
+_POOL_CANDIDATOS = ThreadPoolExecutor(max_workers=4, thread_name_prefix="presenca-conta")
+
+
+def _buscar_tudo(*consultas, pool: ThreadPoolExecutor = _POOL_CONSULTAS):
+    """
+    Roda funções sem argumento em paralelo e devolve os resultados na mesma
+    ordem. Se mais de uma falhar, sobe o erro da primeira da lista, como se
+    tivessem rodado uma depois da outra.
+    """
+    futuros = [pool.submit(c) for c in consultas]
+    return [f.result() for f in futuros]
+
+
+def _escapar_like(texto: str) -> str:
+    return texto.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def _punicao_ativa_do_jogador(jogador_id: str) -> dict | None:
@@ -78,25 +102,59 @@ def _mensagem_lesao(lesao: dict) -> str:
     )
 
 
-def jogador_da_conta(usuario: dict) -> dict:
+def _candidatos_por_email_ou_telefone(email: str, telefone: str) -> list[dict]:
     """
-    Descobre qual jogador do elenco é a conta logada.
+    Jogadores que podem ter o email ou o telefone da conta, filtrados no banco
+    (antes baixava o elenco inteiro). O filtro é largo de propósito e a
+    comparação exata fica em Python, igual a antes:
+    - email: `ilike` com % dos dois lados (sem diferenciar maiúsculas e
+      aceitando espaço em volta, como o `.strip().lower()`);
+    - telefone: os dígitos em ordem com % entre eles, então casa com qualquer
+      formatação, como "(41) 99999-0000".
+    A ordem é a do cadastro (created_at): sem ORDER BY, a consulta antiga
+    também não tinha ordem garantida.
+    """
+    consultas = []
+    if email:
+        consultas.append(
+            lambda: supabase.table(TABLE_JOGADORES)
+            .select("*")
+            .ilike("email", f"%{_escapar_like(email)}%")
+            .execute()
+            .data
+            or []
+        )
+    if telefone:
+        consultas.append(
+            lambda: supabase.table(TABLE_JOGADORES)
+            .select("*")
+            .ilike("telefone", "%" + "%".join(telefone) + "%")
+            .execute()
+            .data
+            or []
+        )
+    vistos: set[str] = set()
+    candidatos = []
+    for lista in _buscar_tudo(*consultas, pool=_POOL_CANDIDATOS):
+        for jogador in lista:
+            if str(jogador["id"]) not in vistos:
+                vistos.add(str(jogador["id"]))
+                candidatos.append(jogador)
+    candidatos.sort(key=lambda j: (str(j.get("created_at") or ""), str(j["id"])))
+    return candidatos
 
-    Procura nesta ordem: vínculo já gravado (`perfil_id`), email e telefone.
-    Ao casar por email/telefone grava o `perfil_id`, então a partir da segunda
-    vez o vínculo não depende mais de o dado continuar igual.
-    """
+
+def _achar_jogador_da_conta(usuario: dict) -> dict:
+    """Só leitura: o jogador da conta (perfil_id, depois email e telefone) ou 403."""
     resposta = supabase.table(TABLE_JOGADORES).select("*").eq("perfil_id", usuario["id"]).execute()
     if resposta.data:
         return resposta.data[0]
-
-    todos = supabase.table(TABLE_JOGADORES).select("*").execute().data or []
 
     email = (usuario.get("email") or "").strip().lower()
     telefone = _so_digitos(usuario.get("telefone"))
 
     encontrado = None
-    for jogador in todos:
+    for jogador in _candidatos_por_email_ou_telefone(email, telefone):
         if email and (jogador.get("email") or "").strip().lower() == email:
             encontrado = jogador
             break
@@ -112,14 +170,28 @@ def jogador_da_conta(usuario: dict) -> dict:
                 "Peça para o responsável cadastrar seu email no seu perfil de jogador."
             ),
         )
+    return encontrado
 
-    # Só grava o vínculo se ninguém mais tiver reivindicado esse jogador.
-    if not encontrado.get("perfil_id"):
+
+def _vincular_conta(jogador: dict, usuario: dict) -> None:
+    """Grava o perfil_id se ninguém mais tiver reivindicado esse jogador."""
+    if not jogador.get("perfil_id"):
         supabase.table(TABLE_JOGADORES).update({"perfil_id": usuario["id"]}).eq(
-            "id", encontrado["id"]
+            "id", jogador["id"]
         ).execute()
-        encontrado["perfil_id"] = usuario["id"]
+        jogador["perfil_id"] = usuario["id"]
 
+
+def jogador_da_conta(usuario: dict) -> dict:
+    """
+    Descobre qual jogador do elenco é a conta logada.
+
+    Procura nesta ordem: vínculo já gravado (`perfil_id`), email e telefone.
+    Ao casar por email/telefone grava o `perfil_id`, então a partir da segunda
+    vez o vínculo não depende mais de o dado continuar igual.
+    """
+    encontrado = _achar_jogador_da_conta(usuario)
+    _vincular_conta(encontrado, usuario)
     return encontrado
 
 
@@ -231,17 +303,30 @@ def confirmar_presenca(
     O `jogador_id` nunca vem do cliente: é resolvido a partir da sessão, então
     ninguém confirma presença no lugar de outro.
     """
-    partida = _partida_ou_404(partida_id)
-    jogador = jogador_da_conta(usuario)
+    # Etapa 1: partida e jogador da conta juntos (só leitura). Se os dois
+    # falharem, vale o 404 da partida, como quando eram em sequência.
+    partida, jogador = _buscar_tudo(
+        lambda: _partida_ou_404(partida_id),
+        lambda: _achar_jogador_da_conta(usuario),
+    )
 
     vai_jogar = presenca.status in ("confirmado", "espera")
 
+    # Etapa 2: gravar o vínculo da conta e, se vai jogar, buscar punições e
+    # lesões, tudo junto. O vínculo é gravado mesmo que a punição barre,
+    # como antes.
+    etapa = [lambda: _vincular_conta(jogador, usuario)]
     if vai_jogar:
-        punicao = _punicao_ativa_do_jogador(jogador["id"])
+        etapa += [
+            lambda: _punicao_ativa_do_jogador(jogador["id"]),
+            lambda: _lesao_que_bloqueia(jogador["id"], partida),
+        ]
+    _, *bloqueios = _buscar_tudo(*etapa)
+
+    if vai_jogar:
+        punicao, lesao = bloqueios
         if punicao:
             raise HTTPException(status_code=403, detail=_mensagem_punicao(punicao))
-
-        lesao = _lesao_que_bloqueia(jogador["id"], partida)
         if lesao:
             raise HTTPException(status_code=403, detail=_mensagem_lesao(lesao))
 
@@ -282,8 +367,10 @@ def confirmar_presenca_editor(
     teve como (ou não quis) usar o app. Mesma regra de fila de espera do
     autoatendimento; termos_aceitos vai automaticamente como True.
     """
-    partida = _partida_ou_404(partida_id)
-    jogador = _jogador_ou_404(jogador_id)
+    partida, jogador = _buscar_tudo(
+        lambda: _partida_ou_404(partida_id),
+        lambda: _jogador_ou_404(jogador_id),
+    )
 
     if dados.posicao not in (jogador.get("posicoes") or []):
         raise HTTPException(

@@ -1,6 +1,7 @@
 """Mapeamento das respostas do Supabase Auth em `auth.py` (sem rede: httpx mockado)."""
 
 import asyncio
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -23,7 +24,7 @@ def _modo_supabase(monkeypatch):
 
 @pytest.fixture
 def supabase_responde(monkeypatch):
-    """Troca `httpx.request` por uma resposta fixa (status) ou uma exceção de rede."""
+    """Troca o cliente HTTP do auth por uma resposta fixa (status) ou uma exceção de rede."""
     chamadas = []
 
     def configurar(status=None, corpo=None, erro=None):
@@ -33,7 +34,7 @@ def supabase_responde(monkeypatch):
                 raise erro
             return httpx.Response(status, json=corpo or {}, request=httpx.Request(metodo, url))
 
-        monkeypatch.setattr(auth.httpx, "request", falso)
+        monkeypatch.setattr(auth, "_cliente", lambda: SimpleNamespace(request=falso))
         return chamadas
 
     return configurar

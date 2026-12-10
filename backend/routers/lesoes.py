@@ -124,18 +124,22 @@ def remover_lesao(jogador_id: UUID, lesao_id: UUID, usuario: dict = Depends(usua
 def lesoes_ativas():
     """Todas as lesões atualmente ativas de todo o elenco, uma linha por jogador machucado."""
     lesoes = supabase.table(TABLE).select("*").execute().data or []
+
+    # Status de todas as partidas travadas numa consulta só (antes era uma
+    # por partida). Partida apagada não volta: fica sem status, como antes.
+    ids = sorted({str(l["partida_id"]) for l in lesoes if l.get("partida_id")})
     status_por_partida: dict[str, str] = {}
+    if ids:
+        partidas = (
+            supabase.table(TABLE_PARTIDAS).select("id,status").in_("id", ids).execute().data or []
+        )
+        status_por_partida = {str(p["id"]): p["status"] for p in partidas}
 
-    ativas = []
-    for lesao in lesoes:
-        partida_id = lesao.get("partida_id")
-        if partida_id:
-            if partida_id not in status_por_partida:
-                status_por_partida[partida_id] = _status_da_partida(partida_id)
-            status_atual = status_por_partida[partida_id]
-        else:
-            status_atual = None
-        if lesao_ativa(lesao, status_atual):
-            ativas.append(lesao)
-
-    return ativas
+    return [
+        lesao
+        for lesao in lesoes
+        if lesao_ativa(
+            lesao,
+            status_por_partida.get(str(lesao["partida_id"])) if lesao.get("partida_id") else None,
+        )
+    ]

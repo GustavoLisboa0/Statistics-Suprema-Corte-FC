@@ -20,6 +20,7 @@ O resultado sempre tem `.data` (lista de dicionários), como no Supabase.
 from __future__ import annotations
 
 import json
+import re
 import os
 import sqlite3
 import threading
@@ -241,7 +242,8 @@ class _Consulta:
         self._tabela = tabela
         self._acao = "select"
         self._colunas: list[str] | None = None
-        self._filtros: list[tuple[str, Any]] = []
+        # (operação, coluna, valor): "eq", "in" ou "ilike", como no supabase-py.
+        self._filtros: list[tuple[str, str, Any]] = []
         self._ordem: list[tuple[str, bool]] = []
         self._limite: int | None = None
         self._payload: Any = None
@@ -272,7 +274,27 @@ class _Consulta:
         return self
 
     def eq(self, coluna: str, valor: Any):
-        self._filtros.append((coluna, valor))
+        self._filtros.append(("eq", coluna, valor))
+        return self
+
+    def in_(self, coluna: str, valores: list):
+        self._filtros.append(("in", coluna, [str(v) for v in valores]))
+        return self
+
+    def ilike(self, coluna: str, padrao: str):
+        # Mesmo LIKE sem diferenciar maiúsculas do Postgres: % = qualquer
+        # sequência, _ = um caractere, barra invertida escapa. O PostgREST
+        # também aceita * no lugar de %.
+        regex, i = "", 0
+        while i < len(padrao):
+            ch = padrao[i]
+            if ch == "\\" and i + 1 < len(padrao):
+                regex += re.escape(padrao[i + 1])
+                i += 2
+                continue
+            regex += ".*" if ch in "%*" else "." if ch == "_" else re.escape(ch)
+            i += 1
+        self._filtros.append(("ilike", coluna, re.compile(regex, re.IGNORECASE | re.DOTALL)))
         return self
 
     def order(self, coluna: str, desc: bool = False):
@@ -285,8 +307,17 @@ class _Consulta:
 
     # --- execução --------------------------------------------------------
     def _casa(self, linha: dict) -> bool:
-        return all(str(linha.get(c)) == str(v) if v is not None else linha.get(c) is None
-                   for c, v in self._filtros)
+        for op, c, v in self._filtros:
+            atual = linha.get(c)
+            if op == "eq":
+                ok = str(atual) == str(v) if v is not None else atual is None
+            elif op == "in":
+                ok = atual is not None and str(atual) in v
+            else:  # ilike: null nunca casa, como no SQL
+                ok = atual is not None and v.fullmatch(str(atual)) is not None
+            if not ok:
+                return False
+        return True
 
     def execute(self):
         with _lock:
