@@ -2,6 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 
+from cors import origens_do_ambiente
 from medicao import MedicaoMiddleware
 from routers import (
     atributos,
@@ -21,12 +22,17 @@ app = FastAPI(
     version="0.1.0",
 )
 
-# Libera acesso do front-end local (ajuste as origens conforme necessário em produção)
+# Origens liberadas no CORS, vindas do ambiente (formato em env.example):
+# - CORS_ORIGINS: lista separada por vírgula, ex. o domínio de produção do
+#   front e http://localhost:3000;
+# - CORS_ORIGIN_REGEX (opcional): só os previews do NOSSO projeto na Vercel.
+# Sem nenhuma das duas, fica "*" como sempre foi, para não quebrar o deploy.
 # A medição usa as mesmas origens no Timing-Allow-Origin.
-ORIGENS_CORS = ["*"]
+ORIGENS_CORS, REGEX_CORS = origens_do_ambiente()
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ORIGENS_CORS,
+    allow_origin_regex=REGEX_CORS,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -40,7 +46,7 @@ app.add_middleware(GZipMiddleware, minimum_size=1000)
 # Duração de cada rota no log e no cabeçalho Server-Timing (ver medicao.py).
 # Adicionado POR ÚLTIMO de propósito: fica por fora de CORS e GZip e mede o
 # app inteiro. Desliga com MEDICAO_ATIVA=0.
-app.add_middleware(MedicaoMiddleware, origens_timing=ORIGENS_CORS)
+app.add_middleware(MedicaoMiddleware, origens_timing=ORIGENS_CORS, regex_timing=REGEX_CORS)
 
 app.include_router(auth.router)
 app.include_router(jogadores.router)

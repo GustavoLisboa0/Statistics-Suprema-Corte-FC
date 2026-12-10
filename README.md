@@ -220,6 +220,20 @@ requisição (molde da rota, status e duração, sem ids, query string nem token
 e devolve o cabeçalho `Server-Timing`. Para desligar a medição, defina
 `MEDICAO_ATIVA=0` nas variáveis de ambiente do serviço.
 
+**CORS:** sem configuração, a API aceita qualquer origem. Para restringir,
+defina no serviço:
+
+- `CORS_ORIGINS`: lista separada por vírgula, por exemplo
+  `https://<seu-front>.vercel.app,http://localhost:3000`;
+- `CORS_ORIGIN_REGEX` (opcional), para os previews da Vercel:
+  `^https://<projeto>-[a-z0-9-]+-<escopo>\.vercel\.app$`.
+
+O regex precisa ser ancorado e casar só com o nosso projeto. Um padrão largo
+como `.*\.vercel\.app` aceitaria o app de qualquer pessoa: a API o ignora e
+registra um erro no log. O `Timing-Allow-Origin` da medição segue as mesmas
+origens. As demais variáveis (`SUPABASE_KEY` como `service_role`, banco
+local, escalação) estão descritas em `backend/env.example`.
+
 ### 3. Endpoints principais
 
 | Método | Rota                                       | Descrição                          |

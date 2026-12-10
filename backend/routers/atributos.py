@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 import tatica
 from auth import exige_editor
 from escalacao import FORMACOES, NIVEL_MAX, POSICAO_PARA_FUNCAO
-from database import supabase
+from database import escapar_like, supabase
 
 router = APIRouter(tags=["Escalação (interno)"])
 
@@ -194,9 +194,21 @@ def salvar_nota(partida_id: UUID, corpo: NotaPayload, usuario: dict = Depends(ex
 # Adversários
 # ---------------------------------------------------------------------------
 def achar_adversario(nome: str) -> Optional[dict]:
+    """
+    Perfil do adversário pelo nome, sem diferenciar maiúsculas nem espaços em
+    volta. O banco filtra de forma larga (ilike com % dos dois lados) e a
+    comparação exata fica aqui, igual a antes (que baixava todos).
+    """
     alvo = (nome or "").strip().lower()
-    todos = supabase.table("adversarios").select("*").execute().data or []
-    return next((a for a in todos if a["nome"].strip().lower() == alvo), None)
+    candidatos = (
+        supabase.table("adversarios")
+        .select("*")
+        .ilike("nome", f"%{escapar_like(alvo)}%")
+        .execute()
+        .data
+        or []
+    )
+    return next((a for a in candidatos if a["nome"].strip().lower() == alvo), None)
 
 
 @router.get("/adversarios")
@@ -242,7 +254,13 @@ def resolver_tatica(tatica_id: Optional[str]) -> Optional[dict]:
             "config": tatica_id,
             "estilo": tatica_id,
         }
-    achadas = supabase.table("taticas").select("*").eq("id", tatica_id).execute().data
+    # A coluna id é uuid: comparar com um texto qualquer faz o PostgREST dar
+    # erro (500). Id fora do formato é só uma tática que não existe.
+    try:
+        tatica_uuid = str(UUID(str(tatica_id)))
+    except ValueError:
+        return None
+    achadas = supabase.table("taticas").select("*").eq("id", tatica_uuid).execute().data
     if not achadas:
         return None
     t = achadas[0]

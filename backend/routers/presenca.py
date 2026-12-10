@@ -6,7 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
 
 from auth import exige_editor, usuario_atual
-from database import supabase
+from database import escapar_like, supabase
 from models import (
     Estatistica,
     Presenca,
@@ -56,10 +56,6 @@ def _buscar_tudo(*consultas, pool: ThreadPoolExecutor = _POOL_CONSULTAS):
     """
     futuros = [pool.submit(c) for c in consultas]
     return [f.result() for f in futuros]
-
-
-def _escapar_like(texto: str) -> str:
-    return texto.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def _punicao_ativa_do_jogador(jogador_id: str) -> dict | None:
@@ -119,7 +115,7 @@ def _candidatos_por_email_ou_telefone(email: str, telefone: str) -> list[dict]:
         consultas.append(
             lambda: supabase.table(TABLE_JOGADORES)
             .select("*")
-            .ilike("email", f"%{_escapar_like(email)}%")
+            .ilike("email", f"%{escapar_like(email)}%")
             .execute()
             .data
             or []

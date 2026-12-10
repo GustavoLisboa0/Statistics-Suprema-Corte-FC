@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from auth import exige_editor, usuario_atual
 from database import supabase
@@ -65,8 +65,11 @@ def remover_estatistica(estatistica_id: UUID, usuario: dict = Depends(exige_edit
 # ---------------------------------------------------------------------------
 # Dashboard (usa as views criadas em database/schema.sql)
 # ---------------------------------------------------------------------------
+# Teto dos rankings: um por jogador, e o elenco é bem menor que isso.
+LIMITE_RANKING = 100
+
 @router.get("/dashboard/artilheiros")
-def dashboard_artilheiros(limite: int = 10):
+def dashboard_artilheiros(limite: int = Query(10, ge=1, le=LIMITE_RANKING)):
     resposta = (
         supabase.table("vw_artilheiros")
         .select("*")
@@ -78,7 +81,7 @@ def dashboard_artilheiros(limite: int = 10):
 
 
 @router.get("/dashboard/cartoes")
-def dashboard_cartoes(limite: int = 10):
+def dashboard_cartoes(limite: int = Query(10, ge=1, le=LIMITE_RANKING)):
     resposta = (
         supabase.table("vw_cartoes")
         .select("*")

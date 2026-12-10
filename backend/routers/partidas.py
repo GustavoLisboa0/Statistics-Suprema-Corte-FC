@@ -1,7 +1,8 @@
 from datetime import date, time
+from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from auth import exige_editor, usuario_atual
 from clima import buscar_clima
@@ -18,9 +19,13 @@ router = APIRouter(
 
 TABLE = "partidas"
 
+# Teto das listas curtas (dashboard e cards): evita pedir o banco inteiro.
+LIMITE_MAXIMO = 50
+StatusPartida = Literal["agendada", "realizada", "cancelada"]
+
 
 @router.get("/", response_model=list[Partida])
-def listar_partidas(status: str | None = None):
+def listar_partidas(status: StatusPartida | None = None):
     query = supabase.table(TABLE).select("*")
     if status:
         query = query.eq("status", status)
@@ -29,7 +34,7 @@ def listar_partidas(status: str | None = None):
 
 
 @router.get("/proximas", response_model=list[Partida])
-def proximas_partidas(limite: int = 5):
+def proximas_partidas(limite: int = Query(5, ge=1, le=LIMITE_MAXIMO)):
     resposta = (
         supabase.table(TABLE)
         .select("*")
@@ -42,7 +47,7 @@ def proximas_partidas(limite: int = 5):
 
 
 @router.get("/resultados", response_model=list[Partida])
-def ultimos_resultados(limite: int = 5):
+def ultimos_resultados(limite: int = Query(5, ge=1, le=LIMITE_MAXIMO)):
     resposta = (
         supabase.table(TABLE)
         .select("*")
@@ -150,8 +155,12 @@ def atualizar_clima(partida_id: UUID, usuario: dict = Depends(exige_editor)):
         date.fromisoformat(partida_atual["data"]), time.fromisoformat(partida_atual["horario"])
     )
     if not clima:
+        # 404: o pedido está certo, só não existe (ainda) dado de clima para
+        # essa data (fora da janela de previsão, ou a Open-Meteo não respondeu).
+        # Não é 422 (nada errado no pedido) nem 503 (no front, 503 vira aviso
+        # de servidor fora do ar).
         raise HTTPException(
-            status_code=422,
+            status_code=404,
             detail="Clima ainda não disponível para essa data.",
         )
 

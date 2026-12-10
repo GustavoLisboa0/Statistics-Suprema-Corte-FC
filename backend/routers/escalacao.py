@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from auth import exige_editor, usuario_atual
-from database import supabase
+from database import escapar_like, supabase
 from escalacao import (
     DURACAO_PADRAO,
     SUBSTITUICOES_PADRAO,
@@ -480,11 +480,20 @@ def contra_estrategia(partida_id: UUID, usuario: dict = Depends(exige_editor)):
     partida = _partida_ou_404(partida_id)
     nome = partida.get("adversario") or ""
     perfil = achar_adversario(nome)
-    todas = supabase.table("partidas").select("*").execute().data or []
+    # Filtro largo no banco (ilike), comparação exata aqui, igual a antes.
+    alvo = nome.strip().lower()
+    candidatas = (
+        supabase.table("partidas")
+        .select("*")
+        .ilike("adversario", f"%{escapar_like(alvo)}%")
+        .execute()
+        .data
+        or []
+    )
     anteriores = [
         p
-        for p in todas
-        if p["id"] != partida["id"] and (p.get("adversario") or "").strip().lower() == nome.strip().lower()
+        for p in candidatas
+        if p["id"] != partida["id"] and (p.get("adversario") or "").strip().lower() == alvo
     ]
     historico = tt.resumir_historico(anteriores)
     if not perfil and not historico["jogos"]:

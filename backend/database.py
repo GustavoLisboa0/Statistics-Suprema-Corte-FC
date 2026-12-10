@@ -25,3 +25,8 @@ else:
         )
 
     supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
+
+
+def escapar_like(texto: str) -> str:
+    """Escapa %, _ e barra invertida para usar `texto` literal num ilike."""
+    return texto.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")

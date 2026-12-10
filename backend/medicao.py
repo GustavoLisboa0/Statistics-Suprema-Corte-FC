@@ -27,6 +27,7 @@ from __future__ import annotations
 import functools
 import logging
 import os
+import re
 import sys
 import time
 from contextlib import contextmanager
@@ -118,17 +119,24 @@ def _server_timing(total_ms: float, coletor: dict) -> str:
 class MedicaoMiddleware:
     """Mede o app inteiro: registrar por último no main.py (fica por fora)."""
 
-    def __init__(self, app, origens_timing: Iterable[str] = ()):
+    def __init__(self, app, origens_timing: Iterable[str] = (), regex_timing: str | None = None):
         self.app = app
-        # Timing-Allow-Origin segue as origens do CORS: sem ele, o front
-        # (outra origem) não enxerga as fases do Server-Timing.
+        # Timing-Allow-Origin segue as origens do CORS (lista e regex, com a
+        # mesma regra de casar a origem inteira que o CORSMiddleware usa): sem
+        # ele, o front (outra origem) não enxerga as fases do Server-Timing.
         self.origens_timing = list(origens_timing)
+        self.regex_timing = re.compile(regex_timing) if regex_timing else None
 
     def _timing_allow_origin(self, scope: dict) -> bytes | None:
         if "*" in self.origens_timing:
             return b"*"
         origem = dict(scope.get("headers") or []).get(b"origin")
-        if origem and origem.decode("latin-1") in self.origens_timing:
+        if not origem:
+            return None
+        texto = origem.decode("latin-1")
+        if texto in self.origens_timing or (
+            self.regex_timing is not None and self.regex_timing.fullmatch(texto)
+        ):
             return origem
         return None
 

@@ -1,4 +1,5 @@
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -17,6 +18,8 @@ TABLE_PARTIDAS = "partidas"
 
 logger = logging.getLogger(__name__)
 
+_POOL_UPDATES = ThreadPoolExecutor(max_workers=8, thread_name_prefix="punicoes")
+
 
 def avancar_punicoes_por_jogos() -> None:
     """
@@ -28,11 +31,17 @@ def avancar_punicoes_por_jogos() -> None:
     não daria pra descontar por presença.
     """
     punicoes = supabase.table(TABLE).select("*").eq("tipo", "jogos").execute().data or []
-    for p in punicoes:
-        if not punicao_ativa(p):
-            continue
+    ativas = [p for p in punicoes if punicao_ativa(p)]
+
+    def avancar(p: dict) -> None:
         novo = min(p["jogos_cumpridos"] + 1, p["jogos_totais"])
         supabase.table(TABLE).update({"jogos_cumpridos": novo}).eq("id", p["id"]).execute()
+
+    # Um update por punição (cada uma tem o seu valor), agora em paralelo:
+    # o tempo é o do mais lento, não a soma. list() faz o erro de qualquer
+    # um subir, como no laço de antes.
+    if ativas:
+        list(_POOL_UPDATES.map(avancar, ativas))
 
 
 def descontar_jogo_da_partida(partida_id: str, partida_atual: dict) -> bool:
