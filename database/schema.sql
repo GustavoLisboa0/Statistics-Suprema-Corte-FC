@@ -1,16 +1,20 @@
 -- =========================================================
 -- Schema: Statistics Suprema Corte FC — REFERÊNCIA CONSOLIDADA
 --
--- Este arquivo descreve o banco como ele deve estar hoje: o schema original
--- somado às migrações de `database/` (004 a 015) e ao que o código usa
--- (`backend/models.py`, `backend/local_db.py`, `backend/auth.py`).
+-- Este arquivo descreve o banco como ele está hoje: o schema original
+-- somado às migrações de `database/` (004 a 018). As partes que vieram das
+-- migrações 001 a 003, nunca versionadas (tabela perfis, posicoes em array,
+-- local/mando de partida), foram conferidas no banco real em 2026-12-10.
 --
 -- O banco real (Supabase) NÃO é criado por este arquivo: ele é migrado à mão,
--- rodando cada `migration_*.sql` no SQL Editor. As migrações 001 a 003 nunca
--- foram versionadas; o que elas fizeram (posicoes em array, local/mando de
--- partida, tabela perfis) foi reconstruído aqui a partir do código.
--- Onde o banco real pode ser diferente, há um comentário
--- "-- conferir no banco real".
+-- rodando cada `migration_*.sql` no SQL Editor.
+--
+-- Acesso: as 13 tabelas têm RLS ligado e NENHUMA política (de propósito).
+-- Só a chave service_role, usada pelo backend e que ignora RLS, lê e escreve.
+-- O front nunca fala com o Supabase direto: tudo passa pela API. Por isso não
+-- há `create policy` aqui. As views rodam com os direitos de quem consulta
+-- (security_invoker) e as funções não podem ser chamadas por anon nem
+-- authenticated (migração 018).
 --
 -- Serve para criar um banco NOVO do zero (rodar tudo no SQL Editor) e como
 -- documentação. É idempotente: rodar duas vezes não quebra nem duplica nada.
@@ -26,26 +30,30 @@ create extension if not exists "pgcrypto";
 -- abaixo; promover a editor é um UPDATE manual (ver README).
 -- =========================================================
 create table if not exists perfis (
-    id          uuid primary key references auth.users(id) on delete cascade,  -- conferir no banco real (FK e on delete)
+    id          uuid primary key references auth.users(id) on delete cascade,
     papel       text not null default 'visualizador'
-                    check (papel in ('editor', 'visualizador')),               -- conferir no banco real (nome do check)
-    created_at  timestamptz not null default now()                             -- conferir no banco real
+                    check (papel in ('editor', 'visualizador')),
+    created_at  timestamptz not null default now()
 );
 
--- Cria o perfil 'visualizador' de toda conta nova.
--- conferir no banco real: nome da função/gatilho criados pela migração 003.
-create or replace function criar_perfil_padrao()
+-- Cria o perfil 'visualizador' de toda conta nova (nomes iguais aos do banco real).
+create or replace function handle_novo_usuario()
 returns trigger as $$
 begin
-    insert into perfis (id) values (new.id) on conflict (id) do nothing;
+    insert into public.perfis (id, papel) values (new.id, 'visualizador')
+        on conflict (id) do nothing;
     return new;
 end;
 $$ language plpgsql security definer set search_path = public;
 
-drop trigger if exists trg_criar_perfil_padrao on auth.users;
-create trigger trg_criar_perfil_padrao
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
     after insert on auth.users
-    for each row execute function criar_perfil_padrao();
+    for each row execute function handle_novo_usuario();
+
+-- Ninguém chama a função direto: o gatilho dispara sem precisar de EXECUTE
+-- (migração 018).
+revoke execute on function handle_novo_usuario() from public, anon, authenticated;
 
 -- =========================================================
 -- Tabela: jogadores
@@ -60,20 +68,37 @@ create table if not exists jogadores (
     -- Dado que casa a conta do Supabase Auth com o jogador (migração 004).
     email           text,
     -- Posições do jogador; a primeira é a principal. Máximo de 3 na API.
-    -- Valores: os 13 de `Posicao` em backend/models.py.
-    posicoes        text[] not null default '{}'                               -- conferir no banco real (text[] x jsonb, default e check)
-                        check (posicoes <@ array[
-                            'goleiro', 'lateral_direito', 'lateral_esquerdo', 'zagueiro',
-                            'volante', 'meia', 'meia_esquerda', 'meia_direita',
-                            'meia_atacante', 'atacante', 'ponta_esquerda', 'ponta_direita',
-                            'centro_avante'
-                        ]::text[]),
+    -- Valores: os 13 de `Posicao` em backend/models.py. Sem default.
+    posicoes        text[] not null,
     numero_camisa   integer,
     data_nascimento date,
     ativo           boolean not null default true,
     -- Vínculo com a conta, gravado na primeira vez que email/telefone casam.
     perfil_id       uuid,
-    created_at      timestamptz not null default now()
+    created_at      timestamptz not null default now(),
+
+    -- O banco real tem TRÊS checks em posicoes, que se sobrepõem:
+    -- - jogadores_posicoes_validas: contido nas 13 posições atuais. É a que vale.
+    -- - jogadores_posicoes_check: não vazio E contido numa lista antiga de 15,
+    --   que ainda aceita 'lateral' e 'meio'. Ficou para trás quando as posições
+    --   foram detalhadas; a de cima já é mais restrita.
+    -- - jogadores_posicoes_nao_vazio: array não vazio.
+    -- Mantidas aqui como estão no banco (a expressão exata da antiga pode
+    -- variar na forma, não no efeito). Limpar a duplicata é decisão à parte.
+    constraint jogadores_posicoes_validas check (posicoes <@ array[
+        'goleiro', 'lateral_direito', 'lateral_esquerdo', 'zagueiro',
+        'volante', 'meia', 'meia_esquerda', 'meia_direita',
+        'meia_atacante', 'atacante', 'ponta_esquerda', 'ponta_direita',
+        'centro_avante'
+    ]::text[]),
+    constraint jogadores_posicoes_check check (
+        cardinality(posicoes) > 0 and posicoes <@ array[
+            'goleiro', 'lateral', 'lateral_direito', 'lateral_esquerdo', 'zagueiro',
+            'volante', 'meio', 'meia', 'meia_esquerda', 'meia_direita',
+            'meia_atacante', 'atacante', 'ponta_esquerda', 'ponta_direita',
+            'centro_avante'
+        ]::text[]),
+    constraint jogadores_posicoes_nao_vazio check (cardinality(posicoes) > 0)
 );
 
 -- Um perfil só pode estar amarrado a um jogador, e vice-versa (migração 004).
@@ -102,11 +127,11 @@ create table if not exists partidas (
     horario                 time,
     adversario              text not null,
     local                   text not null
-                                check (local in ('trieste', 'iguacu', 'outro')),   -- conferir no banco real (valores e check)
+                                check (local in ('trieste', 'iguacu', 'outro')),
     -- Nome do campo quando local = 'outro'.
-    local_detalhe           text,                                                   -- conferir no banco real
+    local_detalhe           text,
     mando                   text not null default 'mandante'
-                                check (mando in ('mandante', 'visitante')),        -- conferir no banco real
+                                check (mando in ('mandante', 'visitante')),
     status                  text not null default 'agendada'
                                 check (status in ('agendada', 'realizada', 'cancelada')),
     placar_suprema          integer not null default 0,
@@ -178,6 +203,10 @@ create table if not exists presenca (
                         check (status_pagamento in ('pendente', 'pago')),
 
     created_at        timestamptz not null default now(),
+    -- Sem gatilho no banco real: fica com a hora do INSERT e não muda nos
+    -- UPDATEs (a migração 004 previa um gatilho, que não existe lá). A API
+    -- não usa esta coluna para nada. O banco local (local_db.py) a atualiza
+    -- a cada upsert, então ali o valor difere do real.
     updated_at        timestamptz not null default now(),
 
     -- Permite o UPSERT: reconfirmar sobrescreve em vez de duplicar.
@@ -190,20 +219,6 @@ create table if not exists presenca (
 
 create index if not exists idx_presenca_partida on presenca (partida_id);
 create index if not exists idx_presenca_jogador on presenca (jogador_id);
-
--- Mantém updated_at em dia a cada alteração (ordem de chegada na fila).
-create or replace function set_updated_at()
-returns trigger as $$
-begin
-    new.updated_at = now();
-    return new;
-end;
-$$ language plpgsql;
-
-drop trigger if exists trg_presenca_updated_at on presenca;
-create trigger trg_presenca_updated_at
-    before update on presenca
-    for each row execute function set_updated_at();
 
 -- Confirmação atômica (migração 017): conta as vagas de linha, decide
 -- confirmado/espera e grava numa transação só, com a partida travada.
@@ -254,6 +269,11 @@ begin
     return next v_linha;
 end;
 $$;
+
+-- Só a API (service_role) chama esta função (migração 018).
+revoke execute on function gravar_presenca(uuid, uuid, text, text, boolean)
+    from public, anon, authenticated;
+grant execute on function gravar_presenca(uuid, uuid, text, text, boolean) to service_role;
 
 -- =========================================================
 -- Tabela: punicoes (migração 006) — só administrador
@@ -383,20 +403,37 @@ create table if not exists jogadas_ensaiadas (
     created_at  timestamptz not null default now()
 );
 
--- Segurança: só a API (service role) mexe nestas tabelas.
-alter table atributos_jogador enable row level security;
-alter table escalacao_notas   enable row level security;
-alter table adversarios       enable row level security;
-alter table taticas           enable row level security;
-alter table jogadas_ensaiadas enable row level security;
+-- =========================================================
+-- Segurança: RLS ligado em todas as 13 tabelas, sem nenhuma política.
+-- Só a service_role (backend) acessa; anon/authenticated não leem nada.
+-- No banco real, a função de event trigger rls_auto_enable() (SECURITY
+-- DEFINER) liga o RLS sozinha em toda tabela nova; ela não é recriada aqui,
+-- só tem o EXECUTE fechado pela migração 018.
+-- =========================================================
+alter table perfis               enable row level security;
+alter table jogadores            enable row level security;
+alter table partidas             enable row level security;
+alter table estatisticas_partida enable row level security;
+alter table presenca             enable row level security;
+alter table punicoes             enable row level security;
+alter table lesoes               enable row level security;
+alter table escalacoes           enable row level security;
+alter table atributos_jogador    enable row level security;
+alter table escalacao_notas      enable row level security;
+alter table adversarios          enable row level security;
+alter table taticas              enable row level security;
+alter table jogadas_ensaiadas    enable row level security;
 
 -- =========================================================
 -- Views auxiliares para o dashboard
 -- (espelhadas em Python por backend/local_db.py para o banco local)
+-- security_invoker = true: rodam com os direitos de quem consulta, então o
+-- RLS das tabelas vale também aqui. anon/authenticated não têm acesso
+-- (migração 018); a API consulta com a service_role.
 -- =========================================================
 
 -- Ranking de artilheiros
-create or replace view vw_artilheiros as
+create or replace view vw_artilheiros with (security_invoker = true) as
 select
     j.id as jogador_id,
     j.nome,
@@ -409,7 +446,7 @@ group by j.id, j.nome, j.apelido
 order by total_gols desc;
 
 -- Ranking de cartões
-create or replace view vw_cartoes as
+create or replace view vw_cartoes with (security_invoker = true) as
 select
     j.id as jogador_id,
     j.nome,
@@ -422,7 +459,7 @@ group by j.id, j.nome, j.apelido
 order by total_amarelos desc, total_vermelhos desc;
 
 -- Desempenho geral do time (para o card do dashboard)
-create or replace view vw_desempenho_time as
+create or replace view vw_desempenho_time with (security_invoker = true) as
 select
     count(*) as total_partidas,
     count(*) filter (where placar_suprema > placar_adversario) as vitorias,
@@ -432,3 +469,6 @@ select
     coalesce(sum(placar_adversario), 0) as gols_sofridos
 from partidas
 where status = 'realizada';
+
+revoke all on vw_artilheiros, vw_cartoes, vw_desempenho_time from anon, authenticated;
+grant select on vw_artilheiros, vw_cartoes, vw_desempenho_time to service_role;

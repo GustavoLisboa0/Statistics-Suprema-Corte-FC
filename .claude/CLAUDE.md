@@ -4,7 +4,7 @@ Arquivo de memória entre sessões. Registra permissões concedidas, decisões
 tomadas, features entregues e erros já diagnosticados (com a solução), para
 não repetir investigação.
 
-Última atualização: 2026-12-10 (migrations 016 e 017 aplicadas no Supabase)
+Última atualização: 2026-12-10 (5.22: banco real, migration 018, P4+P6)
 
 > **Manutenção obrigatória (instrução do usuário, 2026-08-07):** este arquivo
 > deve ser atualizado sempre que houver algo que caiba nas seções abaixo —
@@ -1777,6 +1777,47 @@ para o próximo item. Nenhum agente faz commit ou push.
   corrigidos. As migrations 016 e 017 foram aplicadas no Supabase em
   2026-12-10 (seção 6).
 
+## 5.22 Plano de rotas/infra/perf e segurança do banco (fábrica, desde 2026-12-10)
+
+Depois dos achados fora do escopo (5.21), a fábrica segue o plano da
+auditoria (5.18) na ordem combinada com o usuário.
+
+- **Conferência do banco real (2026-12-10, só leitura, pelo conector do
+  Supabase):**
+  - Região do projeto: **sa-east-1 (São Paulo)**. É o dado de que o I2
+    precisava.
+  - As partes do `schema.sql` marcadas para conferir batem com o código.
+  - Divergências agora documentadas no `schema.sql`:
+    - RLS está ligado em todas as 13 tabelas, **sem nenhuma política**: só
+      a `service_role` do backend acessa;
+    - `jogadores.posicoes` tem duas checks, uma delas antiga e ainda aceita
+      `lateral`/`meio`;
+    - `presenca.updated_at` não tem gatilho;
+    - o gatilho real é `on_auth_user_created` → `handle_novo_usuario()`.
+  - O verificador de segurança do Supabase acusou:
+    - **ERROR:** as views `vw_artilheiros`, `vw_cartoes` e
+      `vw_desempenho_time` rodavam como o dono (ignoravam o RLS) e estavam
+      liberadas para `anon`/`authenticated`;
+    - **WARN:** as funções `handle_novo_usuario`, `rls_auto_enable` e
+      `gravar_presenca` podiam ser chamadas por `anon`/`authenticated`
+      via RPC;
+    - **WARN:** a proteção contra senhas vazadas está desligada. É um
+      interruptor no painel (Authentication), que fica com o usuário.
+- **Migration 018** (`database/migration_018_seguranca_views_funcoes.sql`):
+  - views com `security_invoker = true`, `revoke all` de
+    `anon`/`authenticated` e `grant select` à `service_role`;
+  - `revoke execute` das 3 funções para `public`/`anon`/`authenticated`,
+    com `grant execute` de `gravar_presenca` à `service_role`;
+  - é idempotente e não cria políticas.
+- **P4 + P6 (2026-12-10, front da Escalação):**
+  - "Quem joga o jogo todo" guarda a Promise em andamento por chave: reabrir
+    antes do fim não dispara outro cálculo, e o `AbortController` cancela o
+    fetch quando ninguém mais espera.
+  - O `removerRestricao` bloqueia enquanto há geração em curso.
+  - Só a resposta do último pedido de geração é aplicada.
+  - O `api.ts` repassa o `signal` sem mudar o resto (sessão, 401/503 da
+    5.19). Um pedido cancelado não vira erro na tela.
+
 ## 6. Pendências e pontos em aberto
 
 - **Performance (5.11):** commitada e já na `main` do GitHub (commits
@@ -1793,6 +1834,13 @@ para o próximo item. Nenhum agente faz commit ou push.
     várias rodam juntas. Para conferir, rode cada `select` sozinho.
   - O usuário agora tem acesso próprio ao painel do Supabase, por convite
     para a organização.
+- **Migração 018 PENDENTE** (`database/migration_018_seguranca_views_funcoes.sql`,
+  2026-12-10, ver 5.22): fecha as views e as funções para os papéis
+  públicos. O app não depende dela, porque só a `service_role` acessa.
+  Rodar no SQL Editor e conferir pelo verificador de segurança do Supabase.
+  - Atualizar este item quando o usuário confirmar.
+- **Proteção contra senhas vazadas** (Supabase → Authentication): desligada;
+  ligar no painel (usuário).
 
 - **Sessão (5.19), decisões (5.18) e medição (5.20):** PRs #1
   (`perf/auditoria-e-sessao`) e #2 (`perf/medicao-rotas`) mescladas no
