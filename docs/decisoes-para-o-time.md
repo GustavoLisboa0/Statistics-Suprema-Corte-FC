@@ -1,6 +1,6 @@
 # Decisões para o time — rotas, infra e performance
 
-Data: 2026-11-24 · Revisado em 2026-11-26. Origem: a auditoria de rotas, infra e performance de 2026-11-23. Os IDs são os da tabela de achados dela; o relatório completo fica local, com o responsável por rotas/infra, e não é versionado.
+Data: 2026-11-24 · Revisado em 2026-11-26 e 2026-12-10. Origem: a auditoria de rotas, infra e performance de 2026-11-23. Os IDs são os da tabela de achados dela; o relatório completo fica local, com o responsável por rotas/infra, e não é versionado.
 
 Eu cuido de rotas, infraestrutura e performance. Os itens abaixo afetam a área de outro dev, custam dinheiro ou mudam o comportamento do app, por isso ficaram fora do meu plano de correção.
 
@@ -8,6 +8,17 @@ Eu cuido de rotas, infraestrutura e performance. Os itens abaixo afetam a área 
 - **Avisar (3):** já tenho um caminho padrão e sigo com ele se ninguém se opuser, ou só preciso de uma ajuda pontual.
 
 Dentro de cada grupo, os itens estão em ordem de impacto. Os tempos de produção foram medidos no navegador (aba Network) ou estimados a partir deles. A produção é ~4–6× mais lenta que a máquina onde medi: o fator vem de 4 tempos de "Gerar" medidos em produção (2026-11-24) comparados com a CPU local da mesma chamada (`backend/scripts/bench_escalacao.py`).
+
+## O que mudou até 2026-12-10
+
+Nenhuma decisão foi tomada no lugar do time: todos os itens abaixo continuam abertos. O que mudou foi a parte que eu podia fazer sozinho e alguns dados:
+
+- **I2 (conferir):** o Supabase está em **sa-east-1 (São Paulo)**. Falta ver a região da Render no painel (o `render.yaml` não declara uma).
+- **A2:** a parte sem risco (c) está feita. Requisições do mesmo login esperam uma única consulta ao Supabase, e a conexão é reaproveitada. A validação local do login continua em aberto.
+- **P3:** o "Gerar" tem um prazo de 600 s e responde com uma mensagem clara se passar dele (I3). A tela já descarta pedidos repetidos e cancela os que ninguém espera mais (P6). Cancelar de verdade no servidor e mostrar progresso continuam dependendo desta decisão.
+- **I1:** o número de processos do solver agora se ajusta pela variável `ESCALACAO_PROCESSOS` (padrão 3), sem mexer no código.
+- **I10:** são ~300 testes no backend, todos passando, e a suíte leva ~2 min. Ignorando o fim de linha (I9), o lint do front dá 0 erros.
+- **A9:** as views do dashboard existem no banco real e foram fechadas para os papéis públicos (migration 018). Só o backend acessa.
 
 ## As perguntas principais
 
