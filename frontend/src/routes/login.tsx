@@ -1,4 +1,5 @@
 import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
+import { useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 
@@ -17,6 +18,7 @@ export const Route = createFileRoute("/login")({
 
 function LoginPage() {
   const navigate = useNavigate();
+  const qc = useQueryClient();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -29,6 +31,9 @@ function LoginPage() {
       // Conta sem jogador vinculado (ex.: fechou a aba no meio do cadastro)
       // cai direto na tela de completar o cadastro, em vez do dashboard.
       const meuJogador = await fetchMeuJogador();
+      // Guarda no cache com a mesma chave das telas: o topo e a Visão geral
+      // usam esse dado em vez de buscar de novo logo depois do login.
+      qc.setQueryData(["meu-jogador"], meuJogador);
       navigate({ to: meuJogador ? "/" : "/meu-jogador" });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Não foi possível entrar");

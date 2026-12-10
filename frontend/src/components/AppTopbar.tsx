@@ -12,7 +12,10 @@ import {
   fetchMatches,
   fetchMeuJogador,
   fetchPlayers,
+  fetchPresences,
+  type Match,
 } from "@/lib/football";
+import { fetchConvocados, fetchEscalacaoSalva } from "@/lib/escalacao";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -166,13 +169,53 @@ export function AppTopbar() {
   const qc = useQueryClient();
   const [menuAberto, setMenuAberto] = useState(false);
 
+  const usuario = useUsuario();
+
   const preCarregar = (url: string) => {
     for (const { key, fn } of PRE_CARGA[url] ?? []) {
       void qc.prefetchQuery({ queryKey: key, queryFn: fn });
     }
+    if (!usuario || (url !== "/" && url !== "/escalacao")) return;
+    // O que depende da próxima partida: sai assim que a lista de partidas
+    // estiver no cache (na hora, se já estiver), em vez de esperar a tela
+    // abrir e escolher o jogo. Mesmas chaves e mesma regra de escolha das telas.
+    const editor = usuario.papel === "editor";
+    void qc
+      .ensureQueryData({ queryKey: ["matches"], queryFn: fetchMatches })
+      .then((partidas: Match[]) => {
+        if (url === "/") {
+          // Mesma regra da Visão geral (index.tsx): próxima agendada a partir de hoje.
+          const hoje = new Date().toISOString().slice(0, 10);
+          const proxima = partidas
+            .filter((m) => m.status === "agendada" && m.match_date >= hoje)
+            .sort((a, b) => a.match_date.localeCompare(b.match_date))[0];
+          if (proxima) {
+            void qc.prefetchQuery({
+              queryKey: ["presences", proxima.id],
+              queryFn: () => fetchPresences(proxima.id),
+            });
+          }
+          return;
+        }
+        // Mesma regra da Escalação: a próxima agendada, senão a primeira da lista.
+        const jogo = partidas.find((p) => p.status === "agendada") ?? partidas[0];
+        if (!jogo) return;
+        void qc.prefetchQuery({
+          queryKey: ["escalacao", jogo.id],
+          queryFn: () => fetchEscalacaoSalva(jogo.id),
+        });
+        // Convocados é rota só de admin (403 para usuário comum).
+        if (editor) {
+          void qc.prefetchQuery({
+            queryKey: ["escalacao-convocados", jogo.id],
+            queryFn: () => fetchConvocados(jogo.id),
+          });
+        }
+      })
+      .catch(() => {
+        // pré-carga é só atalho: se falhar, a tela busca ao abrir
+      });
   };
-
-  const usuario = useUsuario();
   // Nome escolhido de verdade é o do cadastro de jogador (editável em
   // /meu-jogador); o metadata da conta é só o que foi digitado uma vez no
   // cadastro, e fica desatualizado se a pessoa mudar o nome depois.
