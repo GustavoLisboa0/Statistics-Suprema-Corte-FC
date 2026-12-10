@@ -26,10 +26,24 @@ const MSG_INDISPONIVEL = "Servidor indisponível, tente de novo";
  * sessão continua e o erro sobe com o status. O aviso na tela fica com quem
  * chamou: o QueryCache do router.tsx (buscas) ou o onError de cada mutação.
  */
-function servidorIndisponivel(status = 503): never {
-  const erro = new Error(MSG_INDISPONIVEL) as Error & { status?: number };
+function servidorIndisponivel(status = 503, mensagem = MSG_INDISPONIVEL): never {
+  const erro = new Error(mensagem) as Error & { status?: number };
   erro.status = status;
   throw erro;
+}
+
+/**
+ * Mensagem do nosso backend num 503 (ex.: "A geração demorou demais, tente de
+ * novo"). O FastAPI responde JSON com `detail` em texto; 503 da Render ou de
+ * um proxy vem sem isso, e aí fica a mensagem genérica.
+ */
+async function detalheDoBackend(response: Response): Promise<string | undefined> {
+  try {
+    const body = (await response.json()) as { detail?: unknown };
+    return typeof body.detail === "string" && body.detail ? body.detail : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 async function fazerRequisicao(
@@ -54,7 +68,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     const atual = getAccessToken();
     // Outra requisição já renovou enquanto esta estava no ar: só repete.
     const jaRenovada = atual !== null && atual !== primeira.token;
-    const resultado = jaRenovada ? "renovada" : await tentarRenovarSessao();
+    const resultado = jaRenovada ? "renovada" : await tentarRenovarSessao(primeira.token);
     if (resultado === "renovada") {
       response = (await fazerRequisicao(path, options)).response;
     } else if (resultado === "indisponivel") {
@@ -66,7 +80,8 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     }
   }
 
-  if (response.status === 503 || response.status === 429) servidorIndisponivel(response.status);
+  if (response.status === 503) servidorIndisponivel(503, await detalheDoBackend(response));
+  if (response.status === 429) servidorIndisponivel(429);
 
   if (!response.ok) {
     let detail = `Erro ${response.status}`;

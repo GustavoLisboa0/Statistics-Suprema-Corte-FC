@@ -54,7 +54,7 @@ import { Switch } from "@/components/ui/switch";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DatePicker } from "@/components/DatePicker";
 import { NumberInput } from "@/components/NumberInput";
-import { ErroAoCarregar } from "@/components/ErroAoCarregar";
+import { AvisoIndisponivel, ErroAoCarregar } from "@/components/ErroAoCarregar";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
@@ -327,14 +327,26 @@ function PlayersPage() {
     enabled: !podeEditar,
   });
   // Visível pra todo mundo logado — diferente de punição, lesão não é segredo.
-  const { data: activeInjuries } = useQuery({
+  const injuriesQ = useQuery({
     queryKey: ["active-injuries"],
     queryFn: fetchActiveInjuries,
   });
+  const activeInjuries = injuriesQ.data;
   const injuriesByPlayer = new Map((activeInjuries ?? []).map((i) => [i.player_id, i]));
 
   // Mesma query (e chave) do dashboard: uma linha por jogador por partida realizada.
-  const { data: allStats } = useQuery({ queryKey: ["stats"], queryFn: fetchAllStats });
+  const statsQ = useQuery({ queryKey: ["stats"], queryFn: fetchAllStats });
+  const allStats = statsQ.data;
+  // Dados secundários que falharam: sem aviso, o card pareceria "sem lesão" e
+  // sem os números de jogos, gols e cartões.
+  const faltando = [
+    injuriesQ.isError && !activeInjuries ? "as lesões" : null,
+    statsQ.isError && !allStats ? "os jogos, gols e cartões" : null,
+  ].filter(Boolean);
+  const tentarSecundariosDeNovo = () => {
+    if (injuriesQ.isError) void injuriesQ.refetch();
+    if (statsQ.isError) void statsQ.refetch();
+  };
   const totalsByPlayer = new Map<string, PlayerTotals>();
   for (const s of allStats ?? []) {
     const t = totalsByPlayer.get(s.player_id) ?? { games: 0, goals: 0, cards: 0 };
@@ -530,6 +542,10 @@ function PlayersPage() {
           </Label>
         </div>
       </div>
+
+      {faltando.length > 0 && data && (
+        <AvisoIndisponivel oQue={faltando.join(" e ")} aoTentarDeNovo={tentarSecundariosDeNovo} />
+      )}
 
       {isLoading ? (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-4">

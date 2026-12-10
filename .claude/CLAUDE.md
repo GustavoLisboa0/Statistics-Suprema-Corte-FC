@@ -4,7 +4,7 @@ Arquivo de memória entre sessões. Registra permissões concedidas, decisões
 tomadas, features entregues e erros já diagnosticados (com a solução), para
 não repetir investigação.
 
-Última atualização: 2026-12-10 (5.22: banco real, migration 018, P4+P6)
+Última atualização: 2026-12-10 (5.22: P2+I3, R5–R7, R2 entre abas, sobras da F15)
 
 > **Manutenção obrigatória (instrução do usuário, 2026-08-07):** este arquivo
 > deve ser atualizado sempre que houver algo que caiba nas seções abaixo —
@@ -1817,6 +1817,39 @@ auditoria (5.18) na ordem combinada com o usuário.
   - Só a resposta do último pedido de geração é aplicada.
   - O `api.ts` repassa o `signal` sem mudar o resto (sessão, 401/503 da
     5.19). Um pedido cancelado não vira erro na tela.
+- **R5–R7 (2026-12-10):** passar o mouse ou encostar em "Escalação" e
+  "Visão geral" pré-carrega os dados da próxima partida, com as mesmas
+  chaves das telas.
+  - Na Escalação: escalação salva e `convocados` (este só para admin).
+  - Na Visão geral: a presença.
+  - O login semeia `["meu-jogador"]` em vez de buscar de novo.
+- **P2 + I3 (2026-12-10):** mudou como o pool do solver roda
+  (`_rodar_em_paralelo` em `escalacao.py`); a saída do solver é idêntica
+  com e sem pool.
+  - `ESCALACAO_PROCESSOS` (padrão 3; 0/1 = sem pool).
+  - Prazo **global** do lote, `ESCALACAO_PRAZO_S`, padrão **600 s**: cerca de
+    2× o pior caso estimado em produção para o "Quem joga o jogo todo" com 18
+    convocados. A documentação da Render não mostra limite de duração de
+    requisição.
+  - O pool usa `spawn`. No estouro do prazo, faz `shutdown(cancel_futures=True)`
+    e a rota responde **503** "A geração demorou demais...", em vez de refazer
+    tudo em série.
+  - `PYTHON_VERSION=3.12.10` no `render.yaml` e em `backend/.python-version`.
+    Se o serviço não seguir o Blueprint, cadastrar também no painel.
+  - Testes: `tests/test_escalacao_pool.py`.
+- **Front (2026-12-10):**
+  - **Corrida da pré-carga:** o token é conferido antes da 2ª etapa, então
+    sair no meio não recarrega a página.
+  - **Sobras da F15:**
+    - as abas de Partidas não mostram "· 0" durante o erro;
+    - aparecem avisos discretos onde buscas secundárias falham (o de lesão
+      em Meu cadastro ficou de fora);
+    - um 503 no login não manda mais para "criar jogador".
+  - **R2 entre abas:** a renovação usa Web Locks (`navigator.locks`, com
+    fallback) e relê o `localStorage` dentro do lock. Se outra aba já
+    renovou, não renova de novo.
+  - **503 com `detail` do nosso backend:** mostra essa mensagem (ex.: o
+    estouro de prazo da geração). Sem `detail`, mostra a mensagem genérica.
 
 ## 6. Pendências e pontos em aberto
 

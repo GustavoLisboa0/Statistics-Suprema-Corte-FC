@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Instagram, LogOut, Menu, Moon, Sun, User } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import { logout, PAPEL_LABELS } from "@/lib/auth";
+import { getUsuario, logout, PAPEL_LABELS } from "@/lib/auth";
 import { useUsuario } from "@/lib/useUsuario";
 import {
   fetchActiveInjuries,
@@ -183,6 +183,10 @@ export function AppTopbar() {
     void qc
       .ensureQueryData({ queryKey: ["matches"], queryFn: fetchMatches })
       .then((partidas: Match[]) => {
+        // A pessoa pode ter saído (ou trocado de conta) enquanto as partidas
+        // carregavam: sem isso a pré-carga sairia sem token, tomaria 401 e o
+        // api.ts recarregaria a página.
+        if (getUsuario()?.id !== usuario.id) return;
         if (url === "/") {
           // Mesma regra da Visão geral (index.tsx): próxima agendada a partir de hoje.
           const hoje = new Date().toISOString().slice(0, 10);

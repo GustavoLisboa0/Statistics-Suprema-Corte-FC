@@ -273,6 +273,7 @@ function Dashboard() {
     (p) => p.status === "confirmado" && p.position !== "goleiro",
   ).length;
   const naEspera = (presences.data ?? []).filter((p) => p.status === "espera").length;
+  const falhouPresencas = presences.isError && presences.data === undefined;
   const vagas = nextMatch?.line_slots ?? null;
   const valor = nextMatch ? feePerPlayer(nextMatch) : null;
   const pct = vagas ? Math.min(100, Math.round((confirmados / vagas) * 100)) : 0;
@@ -344,11 +345,11 @@ function Dashboard() {
             <div className="flex items-baseline justify-between gap-3">
               <span className="text-sm text-hero-muted">Confirmados na linha</span>
               <span className="num text-[34px]">
-                {presences.isLoading ? "–" : confirmados}
+                {presences.isLoading || falhouPresencas ? "–" : confirmados}
                 {vagas !== null && <span className="text-xl text-hero-muted"> / {vagas}</span>}
               </span>
             </div>
-            {vagas !== null && (
+            {vagas !== null && !falhouPresencas && (
               <div
                 role="img"
                 aria-label={`${confirmados} de ${vagas} vagas preenchidas`}
@@ -358,15 +359,29 @@ function Dashboard() {
               </div>
             )}
             <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 text-[13px] text-hero-muted">
-              <span>
-                {naEspera > 0
-                  ? `${naEspera} na lista de espera`
-                  : vagas !== null
-                    ? `${Math.max(0, vagas - confirmados)} ${
-                        Math.max(0, vagas - confirmados) === 1 ? "vaga aberta" : "vagas abertas"
-                      }`
-                    : "Vagas não definidas"}
-              </span>
+              {/* Sem a lista de presença, "0 / 14" e "14 vagas abertas" seriam falsos. */}
+              {falhouPresencas ? (
+                <span role="status">
+                  Não deu para carregar quem confirmou.{" "}
+                  <button
+                    type="button"
+                    onClick={() => void presences.refetch()}
+                    className="rounded-sm font-semibold text-hero-foreground underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    Tentar de novo
+                  </button>
+                </span>
+              ) : (
+                <span>
+                  {naEspera > 0
+                    ? `${naEspera} na lista de espera`
+                    : vagas !== null
+                      ? `${Math.max(0, vagas - confirmados)} ${
+                          Math.max(0, vagas - confirmados) === 1 ? "vaga aberta" : "vagas abertas"
+                        }`
+                      : "Vagas não definidas"}
+                </span>
+              )}
               {valor !== null && <span>{formatMoney(valor)} por jogador</span>}
             </div>
             {minhaPresenca && (

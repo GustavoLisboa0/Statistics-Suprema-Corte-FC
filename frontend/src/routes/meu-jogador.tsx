@@ -35,7 +35,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DatePicker } from "@/components/DatePicker";
 import { NumberInput } from "@/components/NumberInput";
-import { ErroAoCarregar } from "@/components/ErroAoCarregar";
+import { AvisoIndisponivel, ErroAoCarregar } from "@/components/ErroAoCarregar";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
   Select,
@@ -121,11 +121,13 @@ function MeuJogadorPage() {
   // agregado que a lista de jogadores usa — evita duplicar a lógica de
   // "essa lesão do tipo próximo jogo ainda tá valendo" (depende do status
   // da partida travada, que só o backend resolve).
-  const { data: activeInjuries } = useQuery({
+  const lesoesQ = useQuery({
     queryKey: ["active-injuries"],
     queryFn: fetchActiveInjuries,
     enabled: !!data,
   });
+  const activeInjuries = lesoesQ.data;
+  const falhouLesoes = lesoesQ.isError && activeInjuries === undefined;
   const minhaLesao = (activeInjuries ?? []).find((i) => i.player_id === data?.id) ?? null;
 
   const [lesaoFormAberto, setLesaoFormAberto] = useState(false);
@@ -453,6 +455,13 @@ function MeuJogadorPage() {
                 {recuperado.isPending ? "Atualizando..." : "Marcar como recuperado"}
               </Button>
             </div>
+          ) : falhouLesoes ? (
+            // Sem a lista, "Nenhuma lesão registrada" poderia ser falso.
+            <AvisoIndisponivel
+              oQue="a sua lesão"
+              aoTentarDeNovo={() => void lesoesQ.refetch()}
+              className="rounded-xl border bg-raised px-[18px] py-4"
+            />
           ) : lesaoFormAberto ? (
             <div className="flex flex-col gap-4">
               <div className="flex flex-col gap-1.5">

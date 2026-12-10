@@ -78,7 +78,7 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { DatePicker } from "@/components/DatePicker";
 import { NumberInput } from "@/components/NumberInput";
-import { ErroAoCarregar } from "@/components/ErroAoCarregar";
+import { AvisoIndisponivel, ErroAoCarregar } from "@/components/ErroAoCarregar";
 import {
   Select,
   SelectContent,
@@ -356,7 +356,8 @@ function MatchesPage() {
     queryKey: ["matches"],
     queryFn: fetchMatches,
   });
-  const { data: players } = useQuery({ queryKey: ["players"], queryFn: fetchPlayers });
+  const playersQ = useQuery({ queryKey: ["players"], queryFn: fetchPlayers });
+  const players = playersQ.data;
 
   const [status, setStatus] = useState<Filtro>("todos");
   const [open, setOpen] = useState(false);
@@ -373,28 +374,44 @@ function MatchesPage() {
   // por jogador (cada linha "ausente" tem seu próprio seletor).
   const [posicaoReversao, setPosicaoReversao] = useState<Record<string, Position>>({});
 
-  const { data: existingStats } = useQuery({
+  const statsQ = useQuery({
     queryKey: ["match-stats", editing?.id],
     queryFn: () => fetchMatchStats(editing!.id),
     enabled: !!editing && open,
   });
+  const existingStats = statsQ.data;
 
   // Presenças da partida aberta (para a lista) e da que está confirmando.
   const partidaComPresenca = editing ?? confirmando;
-  const { data: presences } = useQuery({
+  const presencesQ = useQuery({
     queryKey: ["presences", partidaComPresenca?.id],
     queryFn: () => fetchPresences(partidaComPresenca!.id),
     enabled: !!partidaComPresenca,
   });
+  const presences = presencesQ.data;
+
+  // Diálogo de uma partida existente com jogadores, presenças ou estatísticas
+  // que não carregaram (ex.: 503). Ver o bloco "Jogadores" do diálogo.
+  const falhouNoDialogo =
+    !!editing && [playersQ, presencesQ, statsQ].some((q) => q.isError && q.data === undefined);
+  const tentarDialogoDeNovo = () => {
+    for (const q of [playersQ, presencesQ, statsQ]) if (q.isError) void q.refetch();
+  };
 
   // Próximo jogo = primeira agendada (fetchMatches já ordena: próximas
   // primeiro, da mais perto de hoje). Alimenta o card destacado e o "Quem vai".
   const proximoJogo = (data ?? []).find((m) => m.status === "agendada") ?? null;
-  const { data: presencasProximo, isLoading: carregandoProximo } = useQuery({
+  const {
+    data: presencasProximo,
+    isLoading: carregandoProximo,
+    isError: erroNoProximo,
+    refetch: tentarProximoDeNovo,
+  } = useQuery({
     queryKey: ["presences", proximoJogo?.id],
     queryFn: () => fetchPresences(proximoJogo!.id),
     enabled: !!proximoJogo,
   });
+  const falhouProximo = erroNoProximo && presencasProximo === undefined;
 
   const activePlayers = (players ?? []).filter((p) => p.active);
 
@@ -695,7 +712,9 @@ function MatchesPage() {
                   : "bg-card font-medium text-foreground hover:bg-raised",
               )}
             >
-              {f === "todos" ? "Todas" : STATUS_LABELS_PLURAL[f]} · {contagem[f]}
+              {f === "todos" ? "Todas" : STATUS_LABELS_PLURAL[f]}
+              {/* Com a lista sem carregar, "· 0" diria que não há partidas. */}
+              {!(isError && !data) && ` · ${contagem[f]}`}
             </button>
           );
         })}
@@ -774,13 +793,13 @@ function MatchesPage() {
                               <span>Confirmados</span>
                               <span>
                                 <strong className="text-foreground">
-                                  {carregandoProximo ? "…" : linhaProximo}
+                                  {carregandoProximo ? "…" : falhouProximo ? "–" : linhaProximo}
                                 </strong>
                                 {slots ? ` / ${slots}` : ""}
                                 {fee !== null && ` · ${formatMoney(fee)} por jogador`}
                               </span>
                             </div>
-                            {slots > 0 && (
+                            {slots > 0 && !falhouProximo && (
                               <div
                                 role="img"
                                 aria-label={`${linhaProximo} de ${slots} vagas preenchidas`}
@@ -938,12 +957,24 @@ function MatchesPage() {
                   Quem vai · {formatDate(proximoJogo.match_date).slice(0, 5)}
                 </h2>
                 <p className="text-[13px] text-muted-foreground">
-                  {proximoJogo.opponent} · {confirmadosProximo.length}{" "}
-                  {confirmadosProximo.length === 1 ? "confirmado" : "confirmados"}
-                  {esperaProximo > 0 && `, ${esperaProximo} na espera`}
+                  {proximoJogo.opponent}
+                  {!falhouProximo && (
+                    <>
+                      {" "}
+                      · {confirmadosProximo.length}{" "}
+                      {confirmadosProximo.length === 1 ? "confirmado" : "confirmados"}
+                      {esperaProximo > 0 && `, ${esperaProximo} na espera`}
+                    </>
+                  )}
                 </p>
               </div>
-              {carregandoProximo ? (
+              {falhouProximo ? (
+                <AvisoIndisponivel
+                  oQue="quem vai"
+                  aoTentarDeNovo={() => void tentarProximoDeNovo()}
+                  className="border-t pt-3"
+                />
+              ) : carregandoProximo ? (
                 <div className="flex flex-col gap-2">
                   {[0, 1, 2, 3].map((i) => (
                     <Skeleton key={i} className="h-8 w-full" />
@@ -1222,7 +1253,20 @@ function MatchesPage() {
               </div>
             </div>
 
-            {editing && (
+            {editing && falhouNoDialogo && (
+              <>
+                <Separator className="my-2" />
+                <h3 className="text-base leading-tight">Jogadores</h3>
+                {/* Sem jogadores, presenças ou estatísticas a lista pareceria
+                    vazia ("ninguém confirmou") ou zerada, e salvar gravaria
+                    estatísticas erradas. Esconde a lista e trava o Salvar. */}
+                <AvisoIndisponivel
+                  oQue="a lista de jogadores desta partida. Para não gravar dados errados, o Salvar fica travado até ela carregar"
+                  aoTentarDeNovo={tentarDialogoDeNovo}
+                />
+              </>
+            )}
+            {editing && !falhouNoDialogo && (
               <>
                 <Separator className="my-2" />
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1677,7 +1721,7 @@ function MatchesPage() {
               {podeEditar ? "Cancelar" : "Fechar"}
             </Button>
             {podeEditar && (
-              <Button onClick={submit} disabled={save.isPending}>
+              <Button onClick={submit} disabled={save.isPending || falhouNoDialogo}>
                 {save.isPending ? "Salvando..." : "Salvar"}
               </Button>
             )}

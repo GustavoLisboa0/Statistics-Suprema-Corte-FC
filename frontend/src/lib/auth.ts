@@ -139,9 +139,27 @@ export type ResultadoRenovacao = "renovada" | "invalida" | "indisponivel";
 // concorrentes podem revogar a sessão.
 let renovacaoEmAndamento: Promise<ResultadoRenovacao> | null = null;
 
-async function renovarSessao(): Promise<ResultadoRenovacao> {
+// Entre abas: o mesmo refresh_token não pode ser usado por duas abas ao mesmo
+// tempo (com rotação, a segunda derruba a sessão). Um Web Lock com nome fixo
+// deixa só uma aba renovar por vez; quem espera relê o localStorage ao entrar
+// e, se outra aba já trocou o token, só usa o novo. Sem Web Locks (navegador
+// antigo), fica como antes: uma renovação por vez dentro da aba.
+const NOME_DO_LOCK = "sc_fc_refresh";
+
+async function comLockEntreAbas(
+  fn: () => Promise<ResultadoRenovacao>,
+): Promise<ResultadoRenovacao> {
+  const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
+  if (!locks?.request) return fn();
+  // O lock fica preso até a Promise de `fn` terminar.
+  return await locks.request(NOME_DO_LOCK, fn);
+}
+
+async function renovarSessao(tokenQueFalhou: string | null): Promise<ResultadoRenovacao> {
   const atual = readSession();
   if (!atual) return "invalida";
+  // Outra aba renovou enquanto esta esperava o lock: o token salvo já é outro.
+  if (tokenQueFalhou && atual.access_token !== tokenQueFalhou) return "renovada";
   try {
     const nova = await chamarAuth<Sessao>("/auth/refresh", {
       refresh_token: atual.refresh_token,
@@ -157,10 +175,16 @@ async function renovarSessao(): Promise<ResultadoRenovacao> {
   }
 }
 
-/** Troca o refresh_token por um novo access_token, uma chamada por vez. */
-export function tentarRenovarSessao(): Promise<ResultadoRenovacao> {
+/**
+ * Troca o refresh_token por um novo access_token, uma chamada por vez (na aba
+ * e entre abas). `tokenQueFalhou` é o access_token que tomou o 401: se o
+ * salvo já for outro quando chegar a vez desta aba, não renova de novo.
+ */
+export function tentarRenovarSessao(
+  tokenQueFalhou: string | null = null,
+): Promise<ResultadoRenovacao> {
   if (!renovacaoEmAndamento) {
-    renovacaoEmAndamento = renovarSessao().finally(() => {
+    renovacaoEmAndamento = comLockEntreAbas(() => renovarSessao(tokenQueFalhou)).finally(() => {
       renovacaoEmAndamento = null;
     });
   }

@@ -30,7 +30,16 @@ function LoginPage() {
       await login(email, password);
       // Conta sem jogador vinculado (ex.: fechou a aba no meio do cadastro)
       // cai direto na tela de completar o cadastro, em vez do dashboard.
-      const meuJogador = await fetchMeuJogador();
+      let meuJogador: Awaited<ReturnType<typeof fetchMeuJogador>>;
+      try {
+        meuJogador = await fetchMeuJogador();
+      } catch {
+        // O login deu certo, mas não deu para saber se a conta tem jogador
+        // (ex.: 503). Não manda para "criar jogador" por engano: vai para a
+        // Visão geral, que busca de novo e mostra o erro se continuar.
+        navigate({ to: "/" });
+        return;
+      }
       // Guarda no cache com a mesma chave das telas: o topo e a Visão geral
       // usam esse dado em vez de buscar de novo logo depois do login.
       qc.setQueryData(["meu-jogador"], meuJogador);
