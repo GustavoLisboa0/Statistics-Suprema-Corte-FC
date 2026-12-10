@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import { isAutenticado } from "@/lib/auth";
+import { preCarregarTela } from "@/lib/preCarga";
 import { useQuery } from "@tanstack/react-query";
 import { CalendarDays, Cloud, HeartPulse, MapPin, UserCheck } from "lucide-react";
 
@@ -41,6 +42,10 @@ export const Route = createFileRoute("/")({
       throw redirect({ to: "/login" });
     }
   },
+  // Dados da tela começam a carregar junto com o código dela (URL direta,
+  // F5, link) e no preload do menu. Não espera nem lança erro: a tela
+  // mostra carregamento e erro como sempre (ver lib/preCarga.ts).
+  loader: ({ context }) => preCarregarTela(context.queryClient, "/"),
   head: () => ({
     meta: [
       { title: "SCFC - Estatísticas" },

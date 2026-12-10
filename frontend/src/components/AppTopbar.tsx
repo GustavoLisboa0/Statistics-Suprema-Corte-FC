@@ -4,18 +4,9 @@ import { useEffect, useState } from "react";
 import { Instagram, LogOut, Menu, Moon, Sun, User } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import { getUsuario, logout, PAPEL_LABELS } from "@/lib/auth";
+import { logout, PAPEL_LABELS } from "@/lib/auth";
 import { useUsuario } from "@/lib/useUsuario";
-import {
-  fetchActiveInjuries,
-  fetchAllStats,
-  fetchMatches,
-  fetchMeuJogador,
-  fetchPlayers,
-  fetchPresences,
-  type Match,
-} from "@/lib/football";
-import { fetchConvocados, fetchEscalacaoSalva } from "@/lib/escalacao";
+import { fetchMeuJogador } from "@/lib/football";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -49,32 +40,6 @@ function WhatsAppIcon(props: React.SVGProps<SVGSVGElement>) {
     </svg>
   );
 }
-
-/**
- * Dados que cada tela pede ao abrir. Ao passar o mouse (ou encostar o dedo)
- * no item do menu, as buscas já saem — quando o clique chega, os dados
- * costumam estar prontos. Usa as mesmas chaves das telas, então o cache é
- * compartilhado; com o `staleTime` global, não busca de novo o que ainda
- * está fresco.
- */
-const PRE_CARGA: Record<string, { key: string[]; fn: () => Promise<unknown> }[]> = {
-  "/": [
-    { key: ["players"], fn: fetchPlayers },
-    { key: ["matches"], fn: fetchMatches },
-    { key: ["stats"], fn: fetchAllStats },
-    { key: ["active-injuries"], fn: fetchActiveInjuries },
-  ],
-  "/jogadores": [
-    { key: ["players"], fn: fetchPlayers },
-    { key: ["stats"], fn: fetchAllStats },
-    { key: ["active-injuries"], fn: fetchActiveInjuries },
-  ],
-  "/partidas": [
-    { key: ["matches"], fn: fetchMatches },
-    { key: ["players"], fn: fetchPlayers },
-  ],
-  "/escalacao": [{ key: ["matches"], fn: fetchMatches }],
-};
 
 function isAtivo(pathname: string, url: string) {
   return url === "/" ? pathname === "/" : pathname.startsWith(url);
@@ -171,55 +136,6 @@ export function AppTopbar() {
 
   const usuario = useUsuario();
 
-  const preCarregar = (url: string) => {
-    for (const { key, fn } of PRE_CARGA[url] ?? []) {
-      void qc.prefetchQuery({ queryKey: key, queryFn: fn });
-    }
-    if (!usuario || (url !== "/" && url !== "/escalacao")) return;
-    // O que depende da próxima partida: sai assim que a lista de partidas
-    // estiver no cache (na hora, se já estiver), em vez de esperar a tela
-    // abrir e escolher o jogo. Mesmas chaves e mesma regra de escolha das telas.
-    const editor = usuario.papel === "editor";
-    void qc
-      .ensureQueryData({ queryKey: ["matches"], queryFn: fetchMatches })
-      .then((partidas: Match[]) => {
-        // A pessoa pode ter saído (ou trocado de conta) enquanto as partidas
-        // carregavam: sem isso a pré-carga sairia sem token, tomaria 401 e o
-        // api.ts recarregaria a página.
-        if (getUsuario()?.id !== usuario.id) return;
-        if (url === "/") {
-          // Mesma regra da Visão geral (index.tsx): próxima agendada a partir de hoje.
-          const hoje = new Date().toISOString().slice(0, 10);
-          const proxima = partidas
-            .filter((m) => m.status === "agendada" && m.match_date >= hoje)
-            .sort((a, b) => a.match_date.localeCompare(b.match_date))[0];
-          if (proxima) {
-            void qc.prefetchQuery({
-              queryKey: ["presences", proxima.id],
-              queryFn: () => fetchPresences(proxima.id),
-            });
-          }
-          return;
-        }
-        // Mesma regra da Escalação: a próxima agendada, senão a primeira da lista.
-        const jogo = partidas.find((p) => p.status === "agendada") ?? partidas[0];
-        if (!jogo) return;
-        void qc.prefetchQuery({
-          queryKey: ["escalacao", jogo.id],
-          queryFn: () => fetchEscalacaoSalva(jogo.id),
-        });
-        // Convocados é rota só de admin (403 para usuário comum).
-        if (editor) {
-          void qc.prefetchQuery({
-            queryKey: ["escalacao-convocados", jogo.id],
-            queryFn: () => fetchConvocados(jogo.id),
-          });
-        }
-      })
-      .catch(() => {
-        // pré-carga é só atalho: se falhar, a tela busca ao abrir
-      });
-  };
   // Nome escolhido de verdade é o do cadastro de jogador (editável em
   // /meu-jogador); o metadata da conta é só o que foi digitado uma vez no
   // cadastro, e fica desatualizado se a pessoa mudar o nome depois.
@@ -269,7 +185,6 @@ export function AppTopbar() {
                   <Link
                     key={item.url}
                     to={item.url}
-                    onTouchStart={() => preCarregar(item.url)}
                     onClick={() => setMenuAberto(false)}
                     aria-current={ativo ? "page" : undefined}
                     className={cn(
@@ -295,9 +210,6 @@ export function AppTopbar() {
               <Link
                 key={item.url}
                 to={item.url}
-                onMouseEnter={() => preCarregar(item.url)}
-                onFocus={() => preCarregar(item.url)}
-                onTouchStart={() => preCarregar(item.url)}
                 aria-current={ativo ? "page" : undefined}
                 className={cn(
                   "flex min-h-16 items-center border-b-2 px-3.5 text-sm transition-colors",

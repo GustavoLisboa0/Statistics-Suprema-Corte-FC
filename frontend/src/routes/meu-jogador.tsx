@@ -1,5 +1,6 @@
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { isAutenticado } from "@/lib/auth";
+import { preCarregarTela } from "@/lib/preCarga";
 import { useUsuario } from "@/lib/useUsuario";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
@@ -53,6 +54,10 @@ export const Route = createFileRoute("/meu-jogador")({
       throw redirect({ to: "/login", search: { redirect: location.href } });
     }
   },
+  // Dados da tela começam a carregar junto com o código dela (URL direta,
+  // F5, link) e no preload do menu. Não espera nem lança erro: a tela
+  // mostra carregamento e erro como sempre (ver lib/preCarga.ts).
+  loader: ({ context }) => preCarregarTela(context.queryClient, "/meu-jogador"),
   head: () => ({
     meta: [{ title: "Meu cadastro — Suprema Corte FC" }],
   }),

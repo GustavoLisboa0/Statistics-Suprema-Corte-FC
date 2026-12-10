@@ -26,6 +26,7 @@ import {
 import { toast } from "sonner";
 
 import { isAutenticado } from "@/lib/auth";
+import { preCarregarTela } from "@/lib/preCarga";
 import { useUsuario } from "@/lib/useUsuario";
 import { fetchMatches, formatDate, matchTitle, VENUE_LABELS, type Match } from "@/lib/football";
 import {
@@ -103,6 +104,10 @@ export const Route = createFileRoute("/escalacao")({
       throw redirect({ to: "/login", search: { redirect: location.href } });
     }
   },
+  // Dados da tela começam a carregar junto com o código dela (URL direta,
+  // F5, link) e no preload do menu. Não espera nem lança erro: a tela
+  // mostra carregamento e erro como sempre (ver lib/preCarga.ts).
+  loader: ({ context }) => preCarregarTela(context.queryClient, "/escalacao"),
   head: () => ({
     meta: [{ title: "Escalação — Suprema Corte FC" }],
   }),

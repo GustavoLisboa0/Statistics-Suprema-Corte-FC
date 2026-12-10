@@ -4,7 +4,7 @@ Arquivo de memória entre sessões. Registra permissões concedidas, decisões
 tomadas, features entregues e erros já diagnosticados (com a solução), para
 não repetir investigação.
 
-Última atualização: 2026-12-10 (5.22: P2+I3, R5–R7, R2 entre abas, sobras da F15)
+Última atualização: 2026-12-10 (5.22: plano da auditoria concluído, exceto produção e decisões)
 
 > **Manutenção obrigatória (instrução do usuário, 2026-08-07):** este arquivo
 > deve ser atualizado sempre que houver algo que caiba nas seções abaixo —
@@ -1877,6 +1877,34 @@ auditoria (5.18) na ordem combinada com o usuário.
   - **R10:** preconnect de `fonts.gstatic.com` com `crossorigin`.
   - **P7:** a aba Tática da Escalação carrega com `lazy()`. A tela abre com
     ~46% menos JS.
+- **Limpezas do back-end (2026-12-10):**
+  - **I4:** o CORS vem do ambiente (`backend/cors.py`): `CORS_ORIGINS`
+    (lista) e `CORS_ORIGIN_REGEX` (opcional, para os previews da Vercel).
+    O regex tem de ser **ancorado e restrito ao nosso projeto**: nunca
+    `.*\.vercel\.app`. Sem as variáveis o padrão continua `*`, então nada
+    muda até configurar na Render. O `Timing-Allow-Origin` da medição
+    segue a mesma regra, inclusive o regex.
+  - **I6:** `backend/env.example` lista todas as variáveis. A
+    `SUPABASE_KEY` é a `service_role` e nunca vai para o front.
+  - **A4:** `resolver_tatica` valida o UUID; um id inválido dá "tática não
+    encontrada", e não 500.
+  - **A10:** os parâmetros `limite` ganharam teto (`Query(ge, le)`), e
+    `status` virou `Literal`. Mudou também o código de "clima ainda não
+    disponível" (o front mostra a mesma mensagem).
+  - **A12:** a contra-estratégia filtra no banco, e o desconto de punições
+    roda em lote/paralelo (a F2 e o stepper continuam iguais).
+  - Testes: `tests/test_limpezas.py` (29).
+- **R8 (2026-12-10, front-end):** as 5 telas internas têm `loader`, que
+  dispara a pré-carga sem bloquear a tela. Menu e loaders usam a mesma
+  função, `lib/preCarga.ts`. Com a API em erro, a tela mostra o
+  `ErroAoCarregar` como antes.
+- **Plano da auditoria concluído em 2026-12-10**, exceto o que depende de
+  produção ou do time:
+  - medir I7 (boot) e R9 (cold start da Vercel), e medir em produção com o
+    log da 5.20;
+  - P8 (dividir componentes grandes), só se o Profiler apontar custo;
+  - as decisões de `docs/decisoes-para-o-time.md`;
+  - configurar `CORS_ORIGINS`/`CORS_ORIGIN_REGEX` na Render (I4).
 
 ## 6. Pendências e pontos em aberto
 
