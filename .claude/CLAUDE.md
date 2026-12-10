@@ -4,7 +4,7 @@ Arquivo de memória entre sessões. Registra permissões concedidas, decisões
 tomadas, features entregues e erros já diagnosticados (com a solução), para
 não repetir investigação.
 
-Última atualização: 2026-12-10 (5.22: plano da auditoria concluído, exceto produção e decisões)
+Última atualização: 2026-12-10 (migration 018 aplicada no Supabase)
 
 > **Manutenção obrigatória (instrução do usuário, 2026-08-07):** este arquivo
 > deve ser atualizado sempre que houver algo que caiba nas seções abaixo —
@@ -1922,11 +1922,12 @@ auditoria (5.18) na ordem combinada com o usuário.
     várias rodam juntas. Para conferir, rode cada `select` sozinho.
   - O usuário agora tem acesso próprio ao painel do Supabase, por convite
     para a organização.
-- **Migração 018 PENDENTE** (`database/migration_018_seguranca_views_funcoes.sql`,
-  2026-12-10, ver 5.22): fecha as views e as funções para os papéis
-  públicos. O app não depende dela, porque só a `service_role` acessa.
-  Rodar no SQL Editor e conferir pelo verificador de segurança do Supabase.
-  - Atualizar este item quando o usuário confirmar.
+- **Migração 018 aplicada** (2026-12-10, pelo conector do Supabase, com
+  autorização explícita do usuário; ver 5.22). Conferido: as 3 views estão com
+  `security_invoker=true` e só `postgres`/`service_role` têm acesso; as 3
+  funções só têm EXECUTE para `postgres`/`service_role`. O verificador de
+  segurança não acusa mais o ERROR das views nem o WARN das funções. Restam
+  só o INFO "RLS sem política" (proposital) e o WARN de senhas vazadas.
 - **Proteção contra senhas vazadas** (Supabase → Authentication): desligada;
   ligar no painel (usuário).
 
