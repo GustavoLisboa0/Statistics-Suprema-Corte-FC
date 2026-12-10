@@ -1,4 +1,5 @@
 import { getAccessToken, tentarRenovarSessao, logout } from "@/lib/auth";
+import { destinoAtual } from "@/lib/redirect";
 
 // Ajuste em .env: VITE_API_BASE_URL=http://127.0.0.1:8000
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8000";
@@ -75,7 +76,11 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
       servidorIndisponivel();
     } else {
       logout();
-      window.location.href = "/login";
+      // Depois do login, volta para a tela em que a pessoa estava.
+      const voltarPara = destinoAtual();
+      window.location.href = voltarPara
+        ? `/login?redirect=${encodeURIComponent(voltarPara)}`
+        : "/login";
       throw new Error("Sessão expirada");
     }
   }

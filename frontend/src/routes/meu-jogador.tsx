@@ -47,9 +47,10 @@ import {
 
 export const Route = createFileRoute("/meu-jogador")({
   ssr: false, // depende da sessão do navegador (ver comentário em routes/index.tsx)
-  beforeLoad: () => {
+  beforeLoad: ({ location }) => {
     if (!isAutenticado()) {
-      throw redirect({ to: "/login" });
+      // Depois do login, volta para esta tela (validada no /login).
+      throw redirect({ to: "/login", search: { redirect: location.href } });
     }
   },
   head: () => ({

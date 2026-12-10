@@ -1,15 +1,29 @@
-import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
+import { createFileRoute, redirect, useNavigate, Link } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 
-import { login } from "@/lib/auth";
+import { isAutenticado, login } from "@/lib/auth";
+import { destinoSeguro } from "@/lib/redirect";
 import { fetchMeuJogador } from "@/lib/football";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
 export const Route = createFileRoute("/login")({
+  // `redirect`: tela para voltar depois do login (validada em destinoSeguro).
+  validateSearch: (search: Record<string, unknown>): { redirect?: string } => ({
+    redirect: destinoSeguro(search.redirect) ?? undefined,
+  }),
+  // Quem já está logado vai para dentro do app. Só no navegador, onde a
+  // sessão existe (mesmo motivo do ssr: false das telas internas). O Sair
+  // apaga a sessão antes de navegar para cá, então não volta.
+  ssr: false,
+  beforeLoad: ({ search }) => {
+    if (isAutenticado()) {
+      throw redirect({ href: search.redirect ?? "/" });
+    }
+  },
   head: () => ({
     meta: [{ title: "Entrar — Suprema Corte FC" }],
   }),
@@ -19,6 +33,12 @@ export const Route = createFileRoute("/login")({
 function LoginPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
+  const { redirect: voltarPara } = Route.useSearch();
+  // Destino depois do login: a tela de onde a pessoa veio, ou a Visão geral.
+  const irParaODestino = () => {
+    if (voltarPara) navigate({ href: voltarPara });
+    else navigate({ to: "/" });
+  };
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -37,13 +57,15 @@ function LoginPage() {
         // O login deu certo, mas não deu para saber se a conta tem jogador
         // (ex.: 503). Não manda para "criar jogador" por engano: vai para a
         // Visão geral, que busca de novo e mostra o erro se continuar.
-        navigate({ to: "/" });
+        irParaODestino();
         return;
       }
       // Guarda no cache com a mesma chave das telas: o topo e a Visão geral
       // usam esse dado em vez de buscar de novo logo depois do login.
       qc.setQueryData(["meu-jogador"], meuJogador);
-      navigate({ to: meuJogador ? "/" : "/meu-jogador" });
+      // Sem jogador vinculado, completar o cadastro vem antes do redirect.
+      if (meuJogador) irParaODestino();
+      else navigate({ to: "/meu-jogador" });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Não foi possível entrar");
     } finally {

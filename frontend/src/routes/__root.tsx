@@ -98,6 +98,9 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         href: appCss,
       },
       { rel: "preconnect", href: "https://fonts.googleapis.com" },
+      // Os arquivos das fontes vêm deste outro domínio, pedidos em modo CORS:
+      // sem `crossorigin` a conexão aberta antes não seria reaproveitada.
+      { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
       {
         rel: "stylesheet",
         href: "https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=Orbitron:wght@500..900&display=swap",

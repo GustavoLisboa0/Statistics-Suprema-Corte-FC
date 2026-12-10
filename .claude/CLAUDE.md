@@ -1850,6 +1850,33 @@ auditoria (5.18) na ordem combinada com o usuário.
     renovou, não renova de novo.
   - **503 com `detail` do nosso backend:** mostra essa mensagem (ex.: o
     estouro de prazo da geração). Sem `detail`, mostra a mensagem genérica.
+- **A2 sem risco + A5 + A6 (2026-12-10, back-end):**
+  - **A2 (`auth.py`):** *single-flight* por token na validação. Com o cache
+    frio, várias requisições do mesmo token fazem 1 ida ao Supabase. Erro
+    não fica grudado nem entra no cache. Há também um `httpx.Client`
+    compartilhado. A validação local de JWT continua sendo decisão do time.
+  - **A5 (`presenca.py`):** as leituras independentes da confirmação rodam
+    em paralelo. `jogador_da_conta` busca candidatos no banco por email
+    (`ilike`) e por telefone (dígitos em ordem), em vez de baixar o elenco
+    inteiro. A comparação exata continua em Python.
+    - Mudança deliberada: o telefone é comparado **só pelos dígitos**, então
+      casa com qualquer formatação.
+    - Não testado contra o PostgREST real: só roda para conta ainda sem
+      `perfil_id`. Se uma confirmação de conta nova falhar com erro de
+      filtro, olhar aqui primeiro.
+  - **A6 (`lesoes.py`):** `/lesoes/ativas` sem N+1 (uma consulta para o
+    status das partidas).
+  - Testes: `test_auth_singleflight.py`, `test_presenca_leituras.py`.
+- **R3 + R4 + R10 + P7 (2026-12-10, front-end):**
+  - **R3:** `/login?redirect=` volta à tela de origem. A validação em
+    `lib/redirect.ts` aceita só caminho interno e recusa `//`, `http(s):`,
+    `\`, `javascript:`, caminhos codificados, `/login` e `/cadastro`.
+  - **R4:** `/login` e `/cadastro` mandam quem já está logado para `/`, com
+    `beforeLoad` e `ssr: false`. O Sair continua funcionando (logout →
+    navigate → clear).
+  - **R10:** preconnect de `fonts.gstatic.com` com `crossorigin`.
+  - **P7:** a aba Tática da Escalação carrega com `lazy()`. A tela abre com
+    ~46% menos JS.
 
 ## 6. Pendências e pontos em aberto
 

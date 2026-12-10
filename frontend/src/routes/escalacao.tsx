@@ -1,6 +1,16 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  memo,
+  startTransition,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   ArrowLeftRight,
   ChevronDown,
@@ -46,7 +56,6 @@ import {
 } from "@/lib/escalacao";
 import { exportarEscalacaoPdf } from "@/lib/escalacaoPdf";
 import { CampoEscalacao } from "@/components/CampoEscalacao";
-import { AbaTatica } from "@/components/EscalacaoInterna";
 import {
   Dialog,
   DialogContent,
@@ -79,11 +88,19 @@ import {
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 
+// A aba "Tática e estratégia" (quadro tático, jogadas ensaiadas, PDF da
+// tática) só é baixada quando alguém a abre: quem só gera a escalação não
+// paga por esse código ao abrir a tela.
+const AbaTatica = lazy(() =>
+  import("@/components/EscalacaoInterna").then((m) => ({ default: m.AbaTatica })),
+);
+
 export const Route = createFileRoute("/escalacao")({
   ssr: false, // depende da sessão do navegador (ver comentário em routes/index.tsx)
-  beforeLoad: () => {
+  beforeLoad: ({ location }) => {
     if (!isAutenticado()) {
-      throw redirect({ to: "/login" });
+      // Depois do login, volta para esta tela (validada no /login).
+      throw redirect({ to: "/login", search: { redirect: location.href } });
     }
   },
   head: () => ({
@@ -1201,13 +1218,15 @@ function FormularioAdmin({
       </ListaDeAbas>
 
       <TabsContent value="tatica" className="mt-0 space-y-4">
-        <AbaTatica
-          partidaId={partida.id}
-          formacao={formacao}
-          setFormacao={setFormacao}
-          composicao={composicao}
-          setComposicao={setComposicao}
-        />
+        <Suspense fallback={<Skeleton className="h-96 w-full rounded-2xl" />}>
+          <AbaTatica
+            partidaId={partida.id}
+            formacao={formacao}
+            setFormacao={setFormacao}
+            composicao={composicao}
+            setComposicao={setComposicao}
+          />
+        </Suspense>
       </TabsContent>
 
       <TabsContent value="escalacao" className="mt-0 space-y-6">

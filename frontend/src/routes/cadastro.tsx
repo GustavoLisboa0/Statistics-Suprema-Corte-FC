@@ -1,8 +1,8 @@
-import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
+import { createFileRoute, redirect, useNavigate, Link } from "@tanstack/react-router";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 
-import { cadastrar } from "@/lib/auth";
+import { cadastrar, isAutenticado } from "@/lib/auth";
 import {
   EMAIL_REGEX,
   MAX_NAME_LENGTH,
@@ -15,6 +15,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
 export const Route = createFileRoute("/cadastro")({
+  // Quem já está logado vai para dentro do app (ver /login).
+  ssr: false,
+  beforeLoad: () => {
+    if (isAutenticado()) {
+      throw redirect({ to: "/" });
+    }
+  },
   head: () => ({
     meta: [{ title: "Criar conta — Suprema Corte FC" }],
   }),
